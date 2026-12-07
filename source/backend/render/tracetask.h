@@ -173,6 +173,8 @@ class TraceTask final : public RenderTask
         typedef void (TraceTask::*PassItem)(PassBlock&, size_t);
         /// Whether idle workers of a pass may trace items of another worker's block; radiosity draws per block, so not with it.
         bool shareBlocks;
+        void HelpCloudCellsFirst();
+        bool NextRectangle(POVRect& rect, unsigned int& serial);
         void RunPass(PassStep open, PassItem item, PassStep close);
         void WorkBlock(PassBlock& block, PassItem item, PassStep close);
         void OpenLevelBlock(PassBlock& block);
