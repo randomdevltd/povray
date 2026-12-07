@@ -143,7 +143,7 @@ def run(povray, work, pov, keep_source=False):
         if os.path.exists(os.path.join(work, name)):
             os.remove(os.path.join(work, name))
     # the option, not the environment, so the command may be a render queue's (rq run --rw <work dir> -- ...)
-    log = subprocess.run(povray + ["+I" + pov, "+O" + os.path.basename(pov)[:-4] + ".png", "+W8", "+H8", "-A", "-D", "-P", "-GP",
+    log = subprocess.run(povray + ["+I" + pov, "+O" + os.path.basename(pov)[:-4] + ".png", "+W8", "+H8", "+PR", "-A", "-D", "-P", "-GP",
                                    "Scattering_Field_Dump=" + work], capture_output=True, text=True, cwd=work)
     with open(pov[:-4] + ".log", "w") as f:
         f.write(log.stdout + log.stderr)
@@ -500,7 +500,7 @@ def slab_check(povray, work, pigment, translucency):
                         "field-0.probe", "field-0.exit"):
                 if os.path.exists(os.path.join(work, old)):
                     os.remove(os.path.join(work, old))
-            log = subprocess.run(povray + ["+I" + pov, "+O" + name + ".png", "+W48", "+H48", "-A", "-D", "-P", "+FN16",
+            log = subprocess.run(povray + ["+I" + pov, "+O" + name + ".png", "+W48", "+H48", "+PR", "-A", "-D", "-P", "+FN16",
                                            "Grayscale_Output=on", "File_Gamma=1.0", "Declare=Field=%d" % field, "Declare=View=%d" % view, "Declare=Pair=%d" % pair,
                                            "Scattering_Field_Dump=" + work], capture_output=True, text=True, cwd=work)
             with open(os.path.join(work, name + ".log"), "w") as f:
@@ -519,8 +519,11 @@ def slab_check(povray, work, pigment, translucency):
                 if pair == 0:
                     ledgers = read
                     grid = load(work)
-                else:
+                elif os.path.exists(path):
                     pairLedgers = read
+                else:
+                    print("the paired slabs' field carried nothing: no ledger")
+                    sys.exit(1)
     material = [m for m in grid["meta"]["materials"] if m["member"]][0]
     sigma_s, sigma_a, eta = material["sigma_s"][0], material["sigma_a"][0], material["eta"]
     normal = hg.wall_response(sigma_s, sigma_a, w, eta=eta, photons=400000, collimated=True, track=True)
@@ -555,6 +558,7 @@ def slab_check(povray, work, pigment, translucency):
     entering = pairLedgers[0]["entering"]
     report["pair_carried_share"] = pairLedgers[0]["carried"] / entering if entering else 0.0
     ok &= abs(pairLedgers[0]["imbalance"]) < 1e-7
+    ok &= (pairLedgers[0]["carried"] > 0.0) and abs(pairLedgers[0]["source"] / pairLedgers[0]["carried"] - 1.0) < 1e-6
     # informative: each voxel reads its own wall, thicker at the lit face than the slab's mean
     compare("pair: carried share against the proof's T / (1 - R_F) (informative)", report["pair_carried_share"],
             diffuse["T"] / (1.0 - diffuse["R_F"]), 0.20, report)

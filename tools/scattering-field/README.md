@@ -131,15 +131,22 @@ normal incidence) and a second slab across a 4 mm gap, lit only through the firs
 
 Results (`slab`, snow flesh 0.9 / 4 mm, 12 mm slabs 160 mm wide, 2 mm voxels; proof R_d 0.526, T 0.433 at normal
 incidence): the lone slab's faces give off 0.973 of the entering light against R_d + T = 0.958, its far face 0.410
-against T = 0.433, the same with and without the field (before this change, with the field, the faces gave off more
-than entered). The second slab's far face gives off 0.229 against 0.268 from the wall responses (0.019 with no field).
+against T = 0.433, the same with and without the field (with the far-side placement tried first, the far face
+gave off 0.231 and the faces 0.893). The second slab's far face gives off 0.229 against 0.268 from the wall responses (0.019 with no field).
 The field carries 0.376 of the light entering the first slab against T / (1 - R_F) = 0.461 at the field's mean wall:
 each voxel reads its own wall thickness, thicker at the lit face than the slab's mean.
 
 Closed occluders: medium that light cannot reach without crossing an occluder face (the hollow inside a shell core)
 is made opaque. Voxel centres are linked to their face neighbours unless the segment between them meets an occluder,
-and medium no chain of links joins to a voxel where light enters a member is closed off, so a shell thinner than a
-voxel no longer leaks the averaged medium into its inside.
+and medium no chain of links joins to a voxel where light enters a member, to where its crossing light is placed, or to
+the domain's edge (open air) is closed off, so a shell thinner than a voxel no longer leaks the averaged medium into
+its inside. A closed-off voxel takes its own occluder's albedo, else its neighbours'.
+
+Approximations kept: the crossing share leaves the member diffusely (the splat's isotropic lines, weighted by their
+crossing, give a cosine exit distribution), not along each light's own direction; light meeting an occluder first takes
+that occluder's albedo where it lands (its face absorbs the rest); members that touch are followed as one body; the
+onward line is clipped to the grid's box, not to a concave domain's shape; and a thin occluder between two reached
+regions still conducts in the solve (blocked links are not carried into it).
 
 ## The light handed back
 
