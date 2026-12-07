@@ -455,7 +455,7 @@ def couple_check(povray, work, pigment, translucency):
     sys.exit(0 if ok else 1)
 
 
-SLAB = (12.0, 160.0, 2.0)  # a lone slab's thickness and width, and the field's voxel edge, mm
+SLAB = (12.0, 160.0, 2.0, 4.0)  # a slab's thickness and width, the field's voxel edge, and the gap to a second slab, mm
 
 
 def slab_check(povray, work, pigment, translucency):
@@ -466,70 +466,103 @@ def slab_check(povray, work, pigment, translucency):
     leave that share out; were both to draw it, the faces would give off more than entered (less absorption). The faces
     are seen square on by orthographic cameras over the slab's middle, in linear 16-bit output: for light of colour 1 a
     pixel reads the share of the entering light a Lambertian face gives off there."""
-    width, voxel = SLAB[1], SLAB[2]
+    width, voxel, gap = SLAB[1], SLAB[2], SLAB[3]
     w = SLAB[0]
     pov = os.path.join(work, "slab.pov")
     lines = ["#version 3.8;",
              "#ifndef (Field) #declare Field = 1; #end",
              "#ifndef (View) #declare View = 0; #end",
+             "#ifndef (Pair) #declare Pair = 0; #end",
+             "#declare Back = %g - Pair * %g;" % (-w / 2, gap + w),
              "global_settings { assumed_gamma 1 mm_per_unit 1 subsurface { method 2 } }",
              "background { rgb 0 }",
              # View 0 looks at the far (shaded) face, 1 at the lit one; both square on over the slab's middle
              "camera { orthographic location <0, 0, (View = 0 ? -100 : 100)> look_at <0, 0, 0> right x * 40 up y * 40 }",
+             # with Pair, a second slab of the same flesh a gap beyond the first, which no light reaches but across it
+             "#if (Pair) box { <%g, %g, %g>, <%g, %g, %g> texture { pigment { rgb %g } finish { diffuse 1 ambient 0 emission 0 "
+             "subsurface { translucency %g } } } interior { ior 1.5 } } #end" % (-width / 2, -width / 2, -w / 2 - gap - w, width / 2,
+                                                                                width / 2, -w / 2 - gap, pigment, translucency),
              "light_source { <0, 0, 1000> rgb 1 parallel point_at <0, 0, 0> }",
              "box { <%g, %g, %g>, <%g, %g, %g> texture { pigment { rgb %g } finish { diffuse 1 ambient 0 emission 0 "
              "subsurface { translucency %g } } } interior { ior 1.5 } }" % (-width / 2, -width / 2, -w / 2, width / 2, width / 2,
                                                                              w / 2, pigment, translucency),
              "#if (Field)",
-             "scattering_field { \"slab\" domain { box { <%g, %g, %g>, <%g, %g, %g> } } resolution %g samples %d }" % (
-                 -width / 2 - 0.5, -width / 2 - 0.5, -w / 2 - 0.5, width / 2 + 0.5, width / 2 + 0.5, w / 2 + 0.5, voxel, SAMPLES),
+             "scattering_field { \"slab\" domain { box { <%g, %g, Back - 0.5>, <%g, %g, %g> } } resolution %g samples %d }" % (
+                 -width / 2 - 0.5, -width / 2 - 0.5, width / 2 + 0.5, width / 2 + 0.5, w / 2 + 0.5, voxel, SAMPLES),
              "#end"]
     with open(pov, "w") as f:
         f.write("\n".join(lines) + "\n")
     from PIL import Image
     faces = {}
-    for field in (0, 1):
-        for view in (0, 1):
-            name = "slab-f%d-v%d" % (field, view)
-            for old in ("field-0.json", "field-0.bin", "field-0.ledger.json", "field-0.src", "field-0.phi"):
+    for field, view, pair in ((0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1)):
+            name = "slab-f%d-v%d-p%d" % (field, view, pair)
+            for old in ("field-0.json", "field-0.bin", "field-0.ledger.json", "field-0.src", "field-0.phi", "field-0.q",
+                        "field-0.probe", "field-0.exit"):
                 if os.path.exists(os.path.join(work, old)):
                     os.remove(os.path.join(work, old))
             log = subprocess.run(povray + ["+I" + pov, "+O" + name + ".png", "+W48", "+H48", "-A", "-D", "-P", "+FN16",
-                                           "File_Gamma=1.0", "Declare=Field=%d" % field, "Declare=View=%d" % view,
+                                           "Grayscale_Output=on", "File_Gamma=1.0", "Declare=Field=%d" % field, "Declare=View=%d" % view, "Declare=Pair=%d" % pair,
                                            "Scattering_Field_Dump=" + work], capture_output=True, text=True, cwd=work)
             with open(os.path.join(work, name + ".log"), "w") as f:
                 f.write(log.stdout + log.stderr)
             if log.returncode != 0:
                 print(log.stdout[-3000:] + log.stderr[-3000:])
                 sys.exit(2)
-            image = np.asarray(Image.open(os.path.join(work, name + ".png"))).astype(float) / 65535.0
-            faces[(field, view)] = image[..., :3].reshape(-1, 3).mean(axis=0)
+            # grey 16-bit (the flesh and light are grey), which the imaging library reads at full depth
+            image = np.asarray(Image.open(os.path.join(work, name + ".png")).convert("I")).astype(float) / 65535.0
+            faces[(field, view, pair)] = np.full(3, image.mean())
             if field == 1 and view == 0:
-                with open(os.path.join(work, "field-0.ledger.json")) as f:
-                    ledgers = json.load(f)
-                grid = load(work)
+                # a field that carries nothing writes no ledger
+                path = os.path.join(work, "field-0.ledger.json")
+                read = json.load(open(path)) if os.path.exists(path) else [dict.fromkeys(
+                    ("entering", "carried", "source", "absorbed", "leaked", "occluded", "imbalance"), 0.0)]
+                if pair == 0:
+                    ledgers = read
+                    grid = load(work)
+                else:
+                    pairLedgers = read
     material = [m for m in grid["meta"]["materials"] if m["member"]][0]
     sigma_s, sigma_a, eta = material["sigma_s"][0], material["sigma_a"][0], material["eta"]
     normal = hg.wall_response(sigma_s, sigma_a, w, eta=eta, photons=400000, collimated=True, track=True)
-    diffuse = hg.wall_response(sigma_s, sigma_a, w, eta=eta, photons=400000, track=True)
-    report = {"flesh": [pigment, translucency], "slab_mm": w, "voxel_mm": voxel, "grid": grid["meta"]["size"],
+    whole = hg.wall_response(sigma_s, sigma_a, w, eta=eta, photons=400000, track=True)
+    # the field's wall is half the member chord its lines measured (a finite slab's mean chord is under twice its
+    # thickness: its edges cut lines short)
+    medium = grid["kind"] == 1
+    t = 0.5 * measure(grid["sums"][medium].sum(axis=0))["solid_m1"]
+    diffuse = hg.wall_response(sigma_s, sigma_a, t, eta=eta, photons=400000, track=True)
+    report = {"flesh": [pigment, translucency], "slab_mm": w, "field_wall_mm": t, "voxel_mm": voxel, "gap_mm": gap,
+              "grid": grid["meta"]["size"],
               "proof_normal_incidence": {k: normal[k] for k in ("R_F", "R_d", "T", "A")},
-              "proof_diffuse_incidence": {k: diffuse[k] for k in ("R_F", "R_d", "T", "A")}}
+              "proof_diffuse_incidence": {k: whole[k] for k in ("R_F", "R_d", "T", "A")}}
     lum = lambda c: float(c[0])
-    far0, lit0, far1, lit1 = (lum(faces[k]) for k in ((0, 0), (0, 1), (1, 0), (1, 1)))
+    far0, lit0, far1, lit1 = (lum(faces[k]) for k in ((0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0)))
+    back0, back1 = lum(faces[(0, 0, 1)]), lum(faces[(1, 0, 1)])
     report["no_field"] = {"far": far0, "lit": lit0, "given_off": far0 + lit0}
     report["field"] = {"far": far1, "lit": lit1, "given_off": far1 + lit1}
     ledger = ledgers[0]
     report["ledger"] = {k: ledger[k] for k in ("entering", "carried", "source", "absorbed", "leaked", "occluded", "imbalance")}
-    report["carried_share"] = ledger["carried"] / ledger["entering"]
     ok = abs(ledger["imbalance"]) < 1e-7
-    # the field takes the wall's transmission given entry (diffuse incidence, as its wall table walks it)
-    ok &= compare("carried share against the proof's T / (1 - R_F)", report["carried_share"],
-                  diffuse["T"] / (1.0 - diffuse["R_F"]), 0.05, report)
-    # what the faces give off, against what enters and is not absorbed (the proof's R_d + T at normal incidence)
+    # alone, the light through the slab meets no other face: the field carries none of it, and the faces give off what
+    # method 2 gives, against what enters and is not absorbed (the proof's R_d + T at normal incidence)
+    ok &= ledger["carried"] == 0.0
     ok &= compare("no field: faces give off R_d + T", far0 + lit0, normal["R_d"] + normal["T"], 0.15, report)
     ok &= compare("field: faces give off R_d + T", far1 + lit1, normal["R_d"] + normal["T"], 0.15, report)
-    ok &= compare("field: far face gives off T", far1, normal["T"], 0.30, report)
+    ok &= compare("field: lone slab's far face gives off T", far1, normal["T"], 0.15, report)
+    ok &= compare("field adds nothing to a lone slab's far face", far1, far0, 0.01, report)
+    # a second slab across a closed gap: the field carries the share crossing the first slab (the wall's transmission
+    # given entry, diffuse incidence at its wall as its table walks it), and the second slab's far face, lit only across
+    # the gap, gives off T_n T / (1 - R R) by the slabs' responses (diffuse between them), all of it the field's
+    entering = pairLedgers[0]["entering"]
+    report["pair_carried_share"] = pairLedgers[0]["carried"] / entering if entering else 0.0
+    ok &= abs(pairLedgers[0]["imbalance"]) < 1e-7
+    # informative: each voxel reads its own wall, thicker at the lit face than the slab's mean
+    compare("pair: carried share against the proof's T / (1 - R_F) (informative)", report["pair_carried_share"],
+            diffuse["T"] / (1.0 - diffuse["R_F"]), 0.20, report)
+    R = whole["R_F"] + whole["R_d"]
+    pair = normal["T"] * whole["T"] / (1.0 - R * R)
+    report["pair"] = {"far_no_field": back0, "far_field": back1, "reference": pair,
+                      "ledger": {k: pairLedgers[0][k] for k in ("entering", "carried", "source", "absorbed", "leaked", "imbalance")}}
+    ok &= compare("pair: second slab's far face", back1, pair, 0.30, report)
     report["ok"] = bool(ok)
     print(json.dumps(report, indent=1))
     sys.exit(0 if ok else 1)

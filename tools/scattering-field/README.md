@@ -116,14 +116,25 @@ Each splat line, where it crosses a member face out of air, asks the renderer's 
 light arriving there (shadows, Fresnel transmission, the lights the render selects on that part and finish). A
 voxel's face area per volume is 2 (sum of w) / (samples h) by the Cauchy formula over its weighted lines, so the
 light entering over that area is 2 (sum of w E) / (samples h). Only the share that crosses the member's wall is
-carried (the wall response's transmission given entry, `T / (1 - specular)`), and it is placed where that line
-leaves the member (its far face along the line), since that is where the light that crosses the member comes out: a
-source left at the lit face would let half of it diffuse straight back out there. What is turned back near the lit
-face is the member's own subsurface look, which method 2's thin-layer shading already draws; for a field's member
-method 2 leaves out its light through to the far side (the multipole's far-face part and the points more than half
-the part's depth below the exit point), which the field now carries alone. `couple` mode of `engine_check.py` checks
-the entering light against an independent ray cast over the same faces; `slab` mode checks a lone back-lit slab's
-energy and its two faces against the proof's wall response.
+carried (the wall response's transmission given entry, `T / (1 - specular)`), and only as far as it goes on to
+another face. A member's own method 2 shading draws all the light that enters it: what is turned back near the lit
+face and what comes out through it at its far side. What the field adds is that light's journey on to other faces. So
+the line is followed through the member it enters and on past it: where it next meets a face across closed air
+(another member, or an occluder), the crossing share is placed in the air just before that face; where it leaves into
+open air (to the domain's edge), it is the member's own to show and is not carried. Placing the share at the lit face
+instead, as stage 5 first did, drew a back-lit member's far face twice (method 2's light through it, and the field's
+diffusion of the same light) and let half the share diffuse straight back out of the lit face. `couple` mode of
+`engine_check.py` checks the entering light against an independent ray cast over the same faces; `slab` mode checks a
+lone back-lit slab (the field adds nothing: its faces give off method 2's light, against the proof's wall response at
+normal incidence) and a second slab across a 4 mm gap, lit only through the first (its far face against
+`T_n T / (1 - R^2)` from the proof's wall responses).
+
+Results (`slab`, snow flesh 0.9 / 4 mm, 12 mm slabs 160 mm wide, 2 mm voxels; proof R_d 0.526, T 0.433 at normal
+incidence): the lone slab's faces give off 0.973 of the entering light against R_d + T = 0.958, its far face 0.410
+against T = 0.433, the same with and without the field (before this change, with the field, the faces gave off more
+than entered). The second slab's far face gives off 0.229 against 0.268 from the wall responses (0.019 with no field).
+The field carries 0.376 of the light entering the first slab against T / (1 - R_F) = 0.461 at the field's mean wall:
+each voxel reads its own wall thickness, thicker at the lit face than the slab's mean.
 
 Closed occluders: medium that light cannot reach without crossing an occluder face (the hollow inside a shell core)
 is made opaque. Voxel centres are linked to their face neighbours unless the segment between them meets an occluder,

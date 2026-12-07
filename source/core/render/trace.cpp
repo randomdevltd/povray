@@ -10637,8 +10637,6 @@ static void AddCloudDiscPoint(const SubsurfaceCell& cell, const SubsurfacePoint&
 bool Trace::ComputeSubsurfaceCloud(const Intersection& out, const Vector3d& base, const SubsurfaceProfile& profile, double ftOut, SubsurfaceCloud& cloud,
                                    MathColour& diffuse, TraceTicket& ticket, std::uint64_t key)
 {
-    // a scattering field's member gives off only what returns near where it entered: the field carries what crosses it
-    ssltThroughOff = !sceneData->scatteringFields.empty() && ScatteringFieldMember(*sceneData, out.Object, ticket.preparedSetId);
     if (cloud.map != nullptr)
         return ComputeMapDiffusion(out, base, profile, ftOut, cloud, diffuse, ticket, key);
     double mm = sceneData->mmPerUnit;
@@ -10701,18 +10699,13 @@ bool Trace::ComputeSubsurfaceCloud(const Intersection& out, const Vector3d& base
     ssltEscapeKnown = false;
     ssltEscapeTicket = &ticket;
     const SubsurfaceThin thin = ssltThin;
-    const bool throughOff = ssltThroughOff;
     auto layered = [&](PreciseMathColour rd, const Vector3d& p, double distSqr)
     {
         if (!thin.active)
             return rd;
         double below = dot(x - p, n) * mm;
         if (below > 0.5 * thin.depth)
-        {
-            if (throughOff)
-                return PreciseMathColour();
             thin.Apply(rd, max(0.0, distSqr - Sqr(below)), 2);
-        }
         else
             thin.Apply(rd, distSqr, 0);
         return rd;
@@ -10724,8 +10717,6 @@ bool Trace::ComputeSubsurfaceCloud(const Intersection& out, const Vector3d& base
         double below = dot(x - p, n) * mm;
         if (!thin.active || !(below > 0.5 * thin.depth))
             return faceRd(distSqr);
-        if (throughOff)
-            return PreciseMathColour();
         PreciseMathColour rd = profile.Rd(distSqr);
         thin.Apply(rd, max(0.0, distSqr - Sqr(below)), 2);
         return rd;
@@ -11209,9 +11200,6 @@ bool Trace::ComputeMapDiffusion(const Intersection& out, const Vector3d& base, c
         const double below = dot(x - p, n) * mm;
         if (through && (below > 0.5 * thin.depth))
         {
-            // a field member leaves the light crossing it to the field
-            if (ssltThroughOff)
-                return;
             const Vector3d d = (p - far.IPoint) * mm;
             if (!(d.lengthSqr() > radiusSqr))
                 return;
@@ -11312,7 +11300,7 @@ bool Trace::ComputeMapDiffusion(const Intersection& out, const Vector3d& base, c
                     nearShare * PreciseMathColour(rest * factor + emission);
     }
     PreciseMathColour sum = nearLight + farShare * PreciseMathColour(own.At(here));
-    if (through && !ssltThroughOff)
+    if (through)
     {
         // through to the far face: the disc about the point opposite, over the straight distance through the part
         const double depthSqr = Sqr(thin.depth);
