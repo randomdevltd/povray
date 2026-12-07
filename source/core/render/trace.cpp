@@ -10072,12 +10072,24 @@ bool Trace::BridgesGap(ObjectPtr object, const Intersection& exit, const Vector3
     Ray ray(ticket, past, dir, Ray::SubsurfaceRay);
     if (!FindIntersection(object, far, ray, reach) || !(far.Depth <= reach))
         return false;
+    // a slit's two faces are near parallel; curved faces apart (two parts) meet the run at different slants
     across = far.Depth;
-    return true;
+    return SubsurfaceBridgesRun(across, max(cosine, FaceCosine(far, dir)), bridge);
+}
+
+// |cos| between a hit's face and a direction, 1 where the face gives no normal.
+double Trace::FaceCosine(const Intersection& hit, const Vector3d& dir)
+{
+    Intersection at(hit);
+    Vector3d normal;
+    at.Object->Normal(normal, &at, threadData);
+    const double length = normal.length();
+    return (length > 0.0) ? fabs(dot(normal, dir)) / length : 1.0;
 }
 
 // The probes of creases and steps: an air gap the body bridges (subsurface { bridge_gaps }) is material, found as the body
-// lying on both sides of the point along an axis or the caller's way out, within the bridge together.
+// lying on both sides of the point along an axis or the caller's way out, the two faces within the bridge of each other
+// square to the face ahead (the rule of runs across gaps), so a joint at any angle to the axes counts.
 bool Trace::MaterialAt(const SubsurfaceCloud& cloud, const Vector3d& point, const Vector3d *out)
 {
     if (InsideByBounds(point, cloud.object, out))
@@ -10091,12 +10103,20 @@ bool Trace::MaterialAt(const SubsurfaceCloud& cloud, const Vector3d& point, cons
     const int count = ((out != nullptr) && (out->length() > 0.0)) ? 4 : 3;
     if (count == 4)
         axes[3] = out->normalized();
+    const double longest = SubsurfaceBridgeReach(0.0, bridge);
     for (int k = 0; k < count; k++)
     {
         Intersection ahead, behind;
-        Ray forward(ticket, point, axes[k], Ray::SubsurfaceRay), backward(ticket, point, -axes[k], Ray::SubsurfaceRay);
-        if (FindIntersection(cloud.object, ahead, forward, bridge) && (ahead.Depth < bridge) &&
-            FindIntersection(cloud.object, behind, backward, bridge - ahead.Depth) && (ahead.Depth + behind.Depth <= bridge))
+        Ray forward(ticket, point, axes[k], Ray::SubsurfaceRay);
+        if (!FindIntersection(cloud.object, ahead, forward, longest) || !(ahead.Depth < longest))
+            continue;
+        const double cosine = FaceCosine(ahead, axes[k]);
+        const double reach = SubsurfaceBridgeReach(cosine, bridge);
+        if (!(ahead.Depth < reach))
+            continue;
+        Ray backward(ticket, point, -axes[k], Ray::SubsurfaceRay);
+        if (FindIntersection(cloud.object, behind, backward, reach - ahead.Depth) &&
+            SubsurfaceBridgesRun(ahead.Depth + behind.Depth, max(cosine, FaceCosine(behind, axes[k])), bridge))
             return true;
     }
     return false;
@@ -11149,13 +11169,22 @@ double Trace::SubsurfaceSingleDepth(const Intersection& out, const Intersection&
     ObjectPtr body = out.Object->subsurfaceBody;
     if ((body == nullptr) || (first.Object == nullptr) || (first.Object->subsurfaceBody != body))
         return distance;
-    const Vector3d past = SubsurfaceBoundaryProbe(first.IPoint, direction, first.Object->SurfaceTolerance(), Vector3d(body->BBox.size).length());
+    const double extent = Vector3d(body->BBox.size).length();
+    Vector3d past = SubsurfaceBoundaryProbe(first.IPoint, direction, first.Object->SurfaceTolerance(), extent);
     const PreciseInsideScope precision(threadData);
+    const double bridge = SubsurfaceBridge(body);
     if (!InsideByBounds(past, body, &direction))
-        return distance;
+    {
+        // the first face may be a bridged gap's wall: the bend may lie past the gap
+        Intersection far;
+        double across;
+        if (!BridgesGap(body, first, past, direction, bridge, ticket, far, across))
+            return distance;
+        past = SubsurfaceBoundaryProbe(far.IPoint, direction, far.Object->SurfaceTolerance(), extent);
+    }
     Intersection end;
     double run;
-    return MaterialEnd(body, past, direction, HUGE_VAL, 0.0, ticket, end, run, SubsurfaceBridge(body), true)
+    return MaterialEnd(body, past, direction, HUGE_VAL, 0.0, ticket, end, run, bridge, true)
         ? distance + ((past - first.IPoint).length() + run) * sceneData->mmPerUnit : HUGE_VAL;
 }
 

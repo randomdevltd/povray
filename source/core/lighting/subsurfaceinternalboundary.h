@@ -134,7 +134,7 @@ SubsurfaceInternalBoundary FindSubsurfaceInternalBoundary(const Vector3d& point,
             return SubsurfaceInternalBoundary{0.0, point, direction, roundoff};
         const bool decided = opened && (0.5 * (end - start) * std::min(openCosine, closeCosine) > roundoff);
         const bool material = decided && (contains(point + direction * (0.5 * (start + end))) ||
-                                           (found && SubsurfaceBridgesRun(end - start, openCosine, bridge)));
+                                           (found && SubsurfaceBridgesRun(end - start, std::max(openCosine, closeCosine), bridge)));
         if (decided && !material)
             return leave(crossing);
         if (found && (end > limit) && (!opened || material))

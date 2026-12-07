@@ -1388,6 +1388,7 @@ class Trace
         bool BridgesGap(ObjectPtr object, const Intersection& exit, const Vector3d& past, const Vector3d& dir, double bridge,
                         TraceTicket& ticket, Intersection& far, double& across);
         /// InsideByBounds, or in an air gap the cloud's body bridges.
+        double FaceCosine(const Intersection& hit, const Vector3d& dir);
         bool MaterialAt(const SubsurfaceCloud& cloud, const Vector3d& point, const Vector3d *out);
         /// The body's bridge_gaps in scene units, resolved once per thread (on: its materials' longest diffusion length).
         double SubsurfaceBridge(ConstObjectPtr body);

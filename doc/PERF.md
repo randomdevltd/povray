@@ -1499,11 +1499,15 @@ What bridging changes, all in `trace.cpp` unless noted:
   such crossings too. The statistics count them ("on walls of bridged gaps").
 - **Runs through the material.** Where `MaterialRun` (escape runs, thin-part depth on the line grid) or `MaterialEnd`
   (depth under a shading point on the map, single scattering's entry) find the material ending, `BridgesGap` casts on
-  along the run: a crossing back into the body within D over |cos| of the face left (the gap's width square to that face,
-  at most 16 D along the run) makes the air material and the run carries on from the far face. In `MaterialRun` a
+  along the run: a crossing back into the body within D over |cos| (the gap's width square to its faces, the larger
+  |cos| of the two faces, at most 16 D along the run) makes the air material and the run carries on from the far face.
+  Taking the larger slant keeps two curved parts apart: a ray grazing between them meets one at a shallow angle and the
+  other steeply, where a slit's two faces are near parallel. Single scattering's bend depth crosses a bridged gap at the
+  first face it leaves by as well. In `MaterialRun` a
   bridged gap counts its two faces against `kThinFaces`, as two overlapping members' faces would.
 - **Crease and step probes** (`CreaseInMaterial`, `StepInMaterial`) ask `MaterialAt`: inside, or the body lies on both
-  sides of the point within D along an axis or the caller's lean direction.
+  sides of the point along an axis or the caller's lean direction with the two faces within D of each other by the same
+  slant rule, so a joint at 45 degrees to the axes counts as one square to them does.
 - **Buried lights.** `FindSubsurfaceInternalBoundary` (`core/lighting/subsurfaceinternalboundary.h`) takes a run without
   material between two crossings as material when `SubsurfaceBridgesRun` calls it a gap by the same rule. A walk may now
   scatter inside a gap; when its next ray leaves by the gap's mouth (no crossing, or a first run of unbridged air) the
@@ -1516,13 +1520,15 @@ skipped before any ray, and images are bit for bit those without the item.
 
 `tests/render/subsurface_bridge_gaps.pov` (seven bricks 8 mm wide, 0.2 mm joints, a 0.9 white at translucency 0.5,
 `domain_cells 4000`, 160x100) against the same bricks overlapping 0.1 mm, mean absolute difference per channel: gapped
-0.058, bridged at 0.25 mm 0.012; with a buried volume light in one brick, 0.074 and 0.030. The body's area falls from
+0.058, bridged at 0.25 mm 0.012; with a buried volume light in one brick, 0.074 and 0.030. The buried light alone adds a
+mean 0.032 on the overlapping wall, 0.019 held in its brick by the gaps and 0.027 bridged. The body's area falls from
 2915 mm² (joint walls included) to 1823, against 1944 for the overlapping bricks, which are each 0.3 mm larger.
 `bridge_gaps on` resolves to the longest diffusion length of the body's materials, 11.6 mm for that white, which would
 also join studs and limbs.
 
 Cost: one short ray per map point at each level read for the area and per point taken into a cell, one per shading point
-on the map, and a few at the end of each run and failed probe, all bounded by D. The fewer points (no joint walls) can
+on the map, and a few at the end of each run and failed probe (up to eight for a crease or step probe that finds no
+gap), each searching at most D along a face normal or 16 D along a run. The fewer points (no joint walls) can
 land the body one map level finer at the same `domain_cells`, as on `distribution/scenes/subsurface/bridge-gaps.pov`.
 
 ## Adaptive surface bounce nodes

@@ -98,12 +98,23 @@ gapped=$(difference absent overlap); bridged=$(difference bridged overlap)
 echo "subsurface_bridge_gaps: off the overlapping wall by $gapped gapped, $bridged bridged; area $gapArea gapped, $bridgedArea bridged, $overArea overlapping"
 awk -v g="$gapped" -v b="$bridged" 'BEGIN { exit !(b < 0.5 * g) }' ||
     { name=bridged; fail "bridged is not close to the overlapping wall: $bridged against the gapped wall's $gapped"; }
+# mean light one render adds to another, a - b, per channel on 0 to 1
+adds() {
+    for f in "$1" "$2"; do tail -c $(( 6 * W * H )) "$f.ppm" | od -An -v -tu2 --endian=big -w2; done |
+        awk -v n=$(( 3 * W * H )) 'NR <= n { a[NR] = $1; next } { s += a[NR - n] - $1 } END { printf "%.6f", s / n / 65535 }'
+}
 # a volume light buried in the second brick: its paths cross the bridged gaps, as they cross the overlapping bricks
 render buriedGap Declare=Buried=1
 render buriedOverlap Declare=Buried=1 Declare=Joint=1
 render buriedBridged Declare=Buried=1 Declare=Bridge=0.25
 gapped=$(difference buriedGap buriedOverlap); bridged=$(difference buriedBridged buriedOverlap)
 echo "subsurface_bridge_gaps: buried light off the overlapping wall by $gapped gapped, $bridged bridged"
+# the buried light's own share (each buried render less its unburied one), so the outside lights cannot carry the check:
+# held in its brick by the gaps it reaches fewer faces; its total, not its pixels, which the walks' few samples make blotchy
+own=$(adds buriedOverlap overlap); gappedOwn=$(adds buriedGap absent); bridgedOwn=$(adds buriedBridged bridged)
+echo "subsurface_bridge_gaps: the buried light adds $own on the overlapping wall, $gappedOwn gapped, $bridgedOwn bridged"
+awk -v o="$own" -v g="$gappedOwn" -v b="$bridgedOwn" 'BEGIN { d = o - g; e = o - b; exit !(o > 0.005 && d > 0 && (e < 0 ? -e : e) < 0.6 * d) }' ||
+    { name=buriedBridged; fail "the buried light's bridged share $bridgedOwn is not near the overlapping $own against the gapped $gappedOwn"; }
 awk -v g="$gapped" -v b="$bridged" 'BEGIN { exit !(b < 0.6 * g) }' ||
     { name=buriedBridged; fail "the buried light's bridged wall is not close to the overlapping one: $bridged against $gapped"; }
 # two spheres 1 mm apart: a 0.25 mm bridge leaves them as they were, a 2 mm one joins their near faces
