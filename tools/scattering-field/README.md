@@ -106,3 +106,29 @@ above, which inverts the classic dipole. Cost on this box at the default budget,
 cores (36 CPU-s; wall-clock and CPU time on this shared box are indicative only), keeps 25 bytes a voxel (24 MiB) and raised the
 process's peak by 78 MB; the solve of a point source took 122 conjugate-gradient iterations (0.9 s a channel)
 for white ABS and 429 (3.2 s) for clear-ish flesh, with 63 MiB of scratch reused across channels.
+
+## Sources
+
+The field's source is the light from the scene's lights that enters the members' faces from the air between them.
+Each splat line, where it crosses a member face out of air, asks the renderer's own subsurface irradiance for the
+light arriving there (shadows, Fresnel transmission, the lights the render selects on that part and finish). A
+voxel's face area per volume is 2 (sum of w) / (samples h) by the Cauchy formula over its weighted lines, so the
+light entering over that area is 2 (sum of w E) / (samples h). Only the share that crosses the member's wall is
+carried (the wall response's transmission given entry, `T / (1 - specular)`); what is turned back near the lit
+face is the member's own subsurface look, which method 2's thin-layer shading already draws. `couple` mode of
+`engine_check.py` checks the entering light against an independent ray cast over the same faces.
+
+## The light handed back
+
+Where the render shades a member face inside a field, it adds the diffusion's outgoing partial current
+J+ = phi/4 + J.n/2 there, times the face's Fresnel transmission. phi and J (the mean of each voxel's opposite face
+fluxes, with the solve's own Robin faces) are trilinear between voxel centres. A corner off the medium is a ghost
+mirrored from its medium neighbours through their Robin faces, so on a planar open face or occluder face the result
+is exactly what the solve lets out or sends in there; at concave corners and convex edges it is an average of the
+faces' constraints. `couple` mode checks it against an independent evaluator of the same formula and that the light
+given off over the grid's open faces equals the solve's leak.
+
+Results (`couple`, translucent flesh, 8 mm voxels): light entering faces 0.990 of the ray cast with the sun, 0.952
+for a point light buried in a cavity (0.977 with 64 lines a voxel: a residual of a few per cent there is a known
+limit); solve against `field_solve` within 4e-8; exitance against the independent evaluator within 2e-8 of its
+largest value; light over the grid's open faces equal to the leak within 1e-9.

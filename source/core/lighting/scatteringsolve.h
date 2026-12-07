@@ -59,6 +59,136 @@ inline double RobinConstant(double rho)
     return (rho >= 1.0) ? HUGE_VAL : (1.0 + std::max(0.0, rho)) / (1.0 - std::max(0.0, rho));
 }
 
+/// Outgoing flux phi/4 + J.n/2 per channel at grid position u (voxels), through a plane facing n; kind 0 outside, 1 medium,
+/// 2 opaque. False off the grid. why: tools/scattering-field/README.md#the-light-handed-back
+template<int Channels>
+bool Exitance(const int size[3], double h, const std::uint8_t* kind, const float* const D[Channels], const float* const albedo[Channels],
+              const float* const phi[Channels], const double u[3], const double normal[3], double light[Channels])
+{
+    int base[3];
+    double t[3];
+    for (int a = 0; a < 3; a++)
+    {
+        const double c = u[a] - 0.5;
+        if (!(c >= -0.5) || !(c <= size[a] - 0.5))
+            return false;
+        base[a] = int(std::floor(c));
+        t[a] = c - base[a];
+    }
+    const double length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    if (!(length > 0.0))
+        return false;
+    const auto index = [&](const int at[3]) -> std::ptrdiff_t
+    {
+        for (int a = 0; a < 3; a++)
+            if ((at[a] < 0) || (at[a] >= size[a]))
+                return -1;
+        return std::ptrdiff_t((std::size_t(at[2]) * size[1] + at[1]) * size[0] + at[0]);
+    };
+    // the corners, their weights, and each one's neighbour on either side along each axis (-1 off the grid)
+    std::ptrdiff_t at[8], next[8][3][2];
+    bool medium[8];
+    double weight[8];
+    int cell[8][3];
+    for (int q = 0; q < 8; q++)
+    {
+        weight[q] = 1.0;
+        for (int a = 0; a < 3; a++)
+        {
+            cell[q][a] = base[a] + ((q >> a) & 1);
+            weight[q] *= ((q >> a) & 1) ? t[a] : 1.0 - t[a];
+        }
+        at[q] = index(cell[q]);
+        medium[q] = (at[q] >= 0) && (kind[at[q]] == 1);
+        for (int a = 0; a < 3; a++)
+            for (int side = 0; side < 2; side++)
+            {
+                int n[3] = { cell[q][0], cell[q][1], cell[q][2] };
+                n[a] += side ? 1 : -1;
+                next[q][a][side] = medium[q] ? index(n) : -1;
+            }
+    }
+    struct Value { bool valid; double phi, J[3]; };
+    for (int c = 0; c < Channels; c++)
+    {
+        // the A of a face toward voxel w (-1: off the grid), and the flux per area through it per unit fluence
+        const auto face = [&](std::ptrdiff_t w, double d, double& A)
+        {
+            A = RobinConstant(((w >= 0) && (kind[w] == 2)) ? double(albedo[c][w]) : 0.0);
+            return RobinFace(d, h, A);
+        };
+        Value corner[8];
+        for (int q = 0; q < 8; q++)
+        {
+            Value& out = corner[q];
+            out.valid = medium[q];
+            if (!out.valid)
+                continue;
+            out.phi = phi[c][at[q]];
+            const double d = std::max(double(D[c][at[q]]), 1e-30);
+            for (int a = 0; a < 3; a++)
+            {
+                double flux = 0.0;
+                for (int side = 0; side < 2; side++)
+                {
+                    const std::ptrdiff_t w = next[q][a][side];
+                    double outward, A;
+                    if ((w >= 0) && (kind[w] == 1))
+                    {
+                        const double e = std::max(double(D[c][w]), 1e-30);
+                        outward = 2.0 * d * e / (d + e) / h * (out.phi - double(phi[c][w]));
+                    }
+                    else
+                        outward = out.phi * face(w, d, A);
+                    flux += side ? outward : -outward;
+                }
+                out.J[a] = 0.5 * flux;
+            }
+        }
+        double total = 0.0, sum = 0.0, J[3] = { 0.0, 0.0, 0.0 };
+        for (int q = 0; q < 8; q++)
+        {
+            if (!(weight[q] > 0.0))
+                continue;
+            Value value = corner[q];
+            if (!value.valid)
+            {
+                value.phi = value.J[0] = value.J[1] = value.J[2] = 0.0;
+                int found = 0;
+                for (int a = 0; a < 3; a++)
+                {
+                    const int p = q ^ (1 << a);
+                    const Value& m = corner[p];
+                    if (!m.valid)
+                        continue;
+                    const double d = std::max(double(D[c][at[p]]), 1e-30);
+                    double A;
+                    const double outward = m.phi * face(at[q], d, A);
+                    const double onFace = std::isinf(A) ? m.phi : m.phi / (1.0 + h / (4.0 * A * d));
+                    const double sign = ((q >> a) & 1) ? 1.0 : -1.0;
+                    value.phi += 2.0 * onFace - m.phi;
+                    for (int b = 0; b < 3; b++)
+                        value.J[b] += (b == a) ? 2.0 * sign * outward - m.J[b] : m.J[b];
+                    found++;
+                }
+                if (found == 0)
+                    continue;
+                value.phi /= found;
+                for (int b = 0; b < 3; b++)
+                    value.J[b] /= found;
+            }
+            total += weight[q];
+            sum += weight[q] * value.phi;
+            for (int b = 0; b < 3; b++)
+                J[b] += weight[q] * value.J[b];
+        }
+        if (!(total > 0.0))
+            return false;
+        light[c] = std::max(0.0, (0.25 * sum + 0.5 * (J[0] * normal[0] + J[1] * normal[1] + J[2] * normal[2]) / length) / total);
+    }
+    return true;
+}
+
 /// Where the energy of one solve went, each as power (source units times mm^3).
 struct Ledger final
 {
@@ -165,41 +295,38 @@ public:
         // a region of medium that neither absorbs nor lets light out (walled in white, lossless) has no steady
         // state: it leaves the system, and a source inside it is reported as trapped
         trapped.assign(count, 0);
-        std::vector<std::size_t> stack, region;
-        std::vector<std::uint8_t> seen(count, 0);
-        for (std::size_t start = 0; start < count; start++)
         {
-            if (!medium[start] || seen[start])
-                continue;
-            bool loses = false;
-            region.clear();
-            stack.assign(1, start);
-            seen[start] = 1;
-            while (!stack.empty())
+            // reached from a voxel that loses light, through conducting faces; what is never reached is trapped
+            std::vector<std::uint32_t> queue;
+            std::vector<std::uint8_t> reached(count, 0);
+            for (std::size_t v = 0; v < count; v++)
+                if (medium[v] && ((sigma[v] > 0.0f) || (leak[v] > 0.0f) || (occluded[v] > 0.0f)))
+                {
+                    reached[v] = 1;
+                    queue.push_back(std::uint32_t(v));
+                }
+            for (std::size_t head = 0; head < queue.size(); head++)
             {
-                const std::size_t v = stack.back();
-                stack.pop_back();
-                region.push_back(v);
-                loses = loses || (sigma[v] > 0.0f) || (leak[v] > 0.0f) || (occluded[v] > 0.0f);
+                const std::size_t v = queue[head];
                 const int index[3] = { int(v % n[0]), int((v / n[0]) % n[1]), int(v / sz) };
                 for (int a = 0; a < 3; a++)
                 {
-                    if ((index[a] + 1 < n[a]) && (G[a][v] > 0.0f) && !seen[v + stride[a]])
+                    if ((index[a] + 1 < n[a]) && (G[a][v] > 0.0f) && !reached[v + stride[a]])
                     {
-                        seen[v + stride[a]] = 1;
-                        stack.push_back(v + stride[a]);
+                        reached[v + stride[a]] = 1;
+                        queue.push_back(std::uint32_t(v + stride[a]));
                     }
-                    if ((index[a] > 0) && (G[a][v - stride[a]] > 0.0f) && !seen[v - stride[a]])
+                    if ((index[a] > 0) && (G[a][v - stride[a]] > 0.0f) && !reached[v - stride[a]])
                     {
-                        seen[v - stride[a]] = 1;
-                        stack.push_back(v - stride[a]);
+                        reached[v - stride[a]] = 1;
+                        queue.push_back(std::uint32_t(v - stride[a]));
                     }
                 }
             }
-            if (loses)
-                continue;
-            for (std::size_t v : region)
+            for (std::size_t v = 0; v < count; v++)
             {
+                if (!medium[v] || reached[v])
+                    continue;
                 medium[v] = 0;
                 trapped[v] = 1;
                 diag[v] = 1.0;
@@ -223,7 +350,7 @@ public:
     {
         return (G[0].capacity() + G[1].capacity() + G[2].capacity() + sigma.capacity() + leak.capacity() + occluded.capacity()) * sizeof(float) +
                (diag.capacity() + phi.capacity() + r.capacity() + p.capacity() + q.capacity() + partial.capacity()) * sizeof(double) +
-               medium.capacity();
+               medium.capacity() + trapped.capacity();
     }
     const std::vector<double>& Phi() const { return phi; }
 
@@ -234,9 +361,15 @@ public:
         const std::size_t count = Count();
         Ledger ledger;
         std::fill(phi.begin(), phi.end(), 0.0);
+        // solved for Q over its largest entry, then scaled back, so a faint source does not square to nothing
+        double largest = 0.0;
+        for (std::size_t v = 0; v < count; v++)
+            if (medium[v] && std::isfinite(Q[v]))
+                largest = std::max(largest, std::fabs(Q[v]));
+        const double scale = (largest > 0.0) ? 1.0 / largest : 0.0;
         const double norm = std::sqrt(Reduce(forRange, [&](std::size_t v, double& a, double&)
         {
-            const double s = medium[v] ? Q[v] : 0.0;
+            const double s = medium[v] ? Q[v] * scale : 0.0;
             a += s * s;
         }).first);
         if (norm == 0.0)
@@ -252,7 +385,7 @@ public:
         {
             double rz = Reduce(forRange, [&](std::size_t v, double& a, double&)
             {
-                const double s = medium[v] ? Q[v] - Apply(v, phi) : 0.0;
+                const double s = medium[v] ? Q[v] * scale - Apply(v, phi) : 0.0;
                 r[v] = s;
                 p[v] = s / diag[v];
                 a += s * p[v];
@@ -276,6 +409,11 @@ public:
                     break;
                 }
                 const double alpha = rz / pAp;
+                if (!std::isfinite(alpha))
+                {
+                    broke = true;
+                    break;
+                }
                 const auto sums = Reduce(forRange, [&](std::size_t v, double& a, double& b)
                 {
                     phi[v] += alpha * p[v];
@@ -287,6 +425,11 @@ public:
                 if (residual < tol)
                     break;
                 const double rzNew = sums.second, beta = rzNew / rz;
+                if (!std::isfinite(beta))
+                {
+                    broke = true;
+                    break;
+                }
                 rz = rzNew;
                 forRange(count, [&](std::size_t begin, std::size_t end)
                 {
@@ -296,12 +439,14 @@ public:
             }
             residual = std::sqrt(Reduce(forRange, [&](std::size_t v, double& a, double&)
             {
-                const double s = medium[v] ? Q[v] - Apply(v, phi) : 0.0;
+                const double s = medium[v] ? Q[v] * scale - Apply(v, phi) : 0.0;
                 a += s * s;
             }).first) / norm;
             if ((residual < tol) || broke || (it >= maxIterations))
                 break;
         }
+        for (std::size_t v = 0; v < count; v++)
+            phi[v] *= largest;
         ledger.iterations = it;
         ledger.residual = residual;
         ledger.converged = std::isfinite(residual) && (residual < tol);

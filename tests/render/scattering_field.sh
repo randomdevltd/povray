@@ -37,7 +37,6 @@ accepts() {
 accepts full 'scattering_field { "pile" domain { box { -2, 2 } } members tagged { "brick" } model diffusion resolution 2 samples 8 reach_scale 1.5 }
 scattering_field { domain { sphere { 10, 1 } } model ordinates orders 6 directions 26 cells 20000 }
 box { -1, 1 } union { sphere { 0, 0.5 } sphere { 1, 0.2 } scattering_field { member off } }'
-flat full.pov | grep -F "does not carry light through it yet" >/dev/null || fail "no warning that the field carries no light yet"
 # the field builds its voxel grid after the bounds: a subsurface sphere is its member, a plain box its occluder
 accepts built 'scattering_field { "pile" domain { box { -2, 2 } } cells 4096 samples 4 }
 sphere { 0, 1 pigment { rgb 0.8 } finish { subsurface { translucency 0.5 } } }
@@ -84,19 +83,20 @@ let orders = 6; let directions = 7; let member = 8;
 sphere { 0, domain + members + model + resolution + reach_scale + orders + directions + member }'
 run names.pov4 || { cat names.pov4.log; fail "the field's words are not free as names in 4.0"; }
 
-# Filter_Tags removes a field by its tags: no warning, and no overlap check against a removed field
+# Filter_Tags removes a field by its tags: no grid built, and no overlap check against a removed field
 write tagged pov4 'scattering_field { domain { box { -2, 2 } } tags { "glow" } }
 scattering_field { domain { box { 0, 3 } } tags { "other" } }'
 run tagged.pov4 Filter_Tags='"other"' || { cat tagged.pov4.log; fail "a field removed by Filter_Tags still took part"; }
-flat tagged.pov4 | grep -F "does not carry light through it yet" >/dev/null || fail "the field Filter_Tags keeps was dropped too"
+flat tagged.pov4 | grep -F "voxels of" >/dev/null || fail "the field Filter_Tags keeps was dropped too"
 run tagged.pov4 Filter_Tags='"none_of_them"' || { cat tagged.pov4.log; fail "filtering out every field failed"; }
-if flat tagged.pov4 | grep -F "does not carry light through it yet" >/dev/null; then fail "a field Filter_Tags rejects was kept"; fi
+if flat tagged.pov4 | grep -F "voxels of" >/dev/null; then fail "a field Filter_Tags rejects was kept"; fi
 
-# until the field carries light, a scene renders the same with it as without it
-for field in 0 1; do
+# the field carries light between the bricks; a field whose domain holds no member changes nothing
+for field in 0 1 2; do
     "$POVRAY" +i"$SRCDIR/tests/render/scattering_field.pov" +w48 +h36 -a -d -p -v -gp +fp16 Declare=Field=$field \
         +o"field$field.ppm" >"field$field.log" 2>&1 || { cat "field$field.log"; fail "render with Field=$field failed"; }
 done
-for field in 0 1; do tail -c $(( 6 * 48 * 36 )) "field$field.ppm" >"field$field.pixels"; done
-cmp -s field0.pixels field1.pixels || fail "the scene renders differently with the field declared"
+for field in 0 1 2; do tail -c $(( 6 * 48 * 36 )) "field$field.ppm" >"field$field.pixels"; done
+if cmp -s field0.pixels field1.pixels; then fail "the field carried no light between the bricks"; fi
+cmp -s field0.pixels field2.pixels || fail "a field with no member changed the image"
 echo "scattering_field: ok"

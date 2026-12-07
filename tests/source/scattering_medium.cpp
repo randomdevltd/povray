@@ -224,6 +224,78 @@ int main()
         }
     }
 
+    // the light handed back: over the grid's open faces it gives off exactly what the solve lets out; in a uniform
+    // fluence it is phi / 4 every way; toward a white occluder it is the light arriving there, toward a black one the flux
+    {
+        const int size[3] = { 7, 6, 5 };
+        const std::size_t count = 7 * 6 * 5;
+        const double h = 1.5, D0 = 0.8, sa = 0.02;
+        const auto at = [](int i, int j, int k) { return (std::size_t(k) * 6 + j) * 7 + i; };
+        std::vector<float> D(count, float(D0)), sigma(count, float(sa)), phiF(count);
+        std::vector<std::uint8_t> kind(count, 1);
+        std::vector<double> Q(count, 0.0);
+        Q[at(2, 3, 2)] = 1.0;
+        Q[at(5, 1, 3)] = 0.5;
+        const auto serial = [](std::size_t items, const std::function<void(std::size_t, std::size_t)>& body) { body(0, items); };
+        DiffusionSystem system;
+        system.Prepare(size, h, D.data(), sigma.data(), sigma.data(), serial);
+        const Ledger ledger = system.Solve(Q.data(), 1e-12, 1000, serial, []() {});
+        for (std::size_t v = 0; v < count; v++)
+            phiF[v] = float(system.Phi()[v]);
+        const auto Exitance1 = [&](const double* u, const double* n, double& light)
+        {
+            const float* d[1] = { D.data() };
+            const float* a[1] = { sigma.data() };
+            const float* f[1] = { phiF.data() };
+            return Exitance<1>(size, h, kind.data(), d, a, f, u, n, &light);
+        };
+        double given = 0.0;
+        bool served = true;
+        for (int a = 0; a < 3; a++)
+        {
+            const int b = (a + 1) % 3, c = (a + 2) % 3;
+            for (int side = 0; side < 2; side++)
+                for (int y = 0; y < size[b]; y++)
+                    for (int z = 0; z < size[c]; z++)
+                    {
+                        double u[3], n[3] = { 0.0, 0.0, 0.0 }, light = 0.0;
+                        u[a] = side ? size[a] : 0.0;
+                        u[b] = y + 0.5;
+                        u[c] = z + 0.5;
+                        n[a] = side ? 2.0 : -2.0;
+                        served = served && Exitance1(u, n, light);
+                        given += light * h * h;
+                    }
+        }
+        Check("open faces give off the leak", given, ledger.leaked, 1e-6);
+        std::fill(phiF.begin(), phiF.end(), 2.0f);
+        const double middle[3] = { 3.5, 3.0, 2.5 }, slanted[3] = { 0.3, -0.5, 0.8 };
+        double light = 0.0;
+        served = served && Exitance1(middle, slanted, light);
+        Check("uniform fluence gives off phi / 4", light, 0.5, 1e-12);
+        // a column of occluders at i = 6: white, then black
+        for (int j = 0; j < 6; j++)
+            for (int k = 0; k < 5; k++)
+            {
+                kind[at(6, j, k)] = 2;
+                sigma[at(6, j, k)] = 1.0f;
+            }
+        const double onFace[3] = { 6.0, 3.5, 2.5 }, toward[3] = { 1.0, 0.0, 0.0 };
+        served = served && Exitance1(onFace, toward, light);
+        Check("toward a white occluder", light, 0.5, 1e-12);
+        for (int j = 0; j < 6; j++)
+            for (int k = 0; k < 5; k++)
+                sigma[at(6, j, k)] = 0.0f;
+        served = served && Exitance1(onFace, toward, light);
+        Check("toward a black occluder", light, 2.0 * RobinFace(D0, h, 1.0), 1e-6);
+        const double off[3] = { 7.6, 3.0, 2.0 };
+        if (!served || Exitance1(off, toward, light))
+        {
+            std::fprintf(stderr, "scattering_medium: the exitance was not served inside the grid, or was served outside it\n");
+            failures++;
+        }
+    }
+
     if (failures == 0)
         std::printf("scattering_medium: ok\n");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

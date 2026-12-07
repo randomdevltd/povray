@@ -237,6 +237,10 @@ class Trace
         /// see-through light, radiosity, or bounce lights.
         MathColour BounceExport(const Intersection& hit, const Vector3d& normal, std::uint64_t key, unsigned directions,
                                 ConstObjectPtr internal = nullptr);
+        /// The light entering a surface at `hit` from the side `outward` faces, as method 2's cloud points take it (one draw
+        /// of each area light or emitter), from the lights `placed` (a prepared set's top-level object) receives there.
+        MathColour ScatteringFieldEntry(const Intersection& hit, const Vector3d& outward, ConstObjectPtr placed, const FINISH* finish,
+                                        PreparedSetId set, std::uint64_t key);
 
         /// Make rays with differentials filter textures over this multiple of the pixel footprint; zero turns it off.
         void SetTextureFilterScale(DBL scale) { textureFilterScale = scale; }
@@ -446,6 +450,11 @@ class Trace
         std::unordered_map<double, double> fresnelAverages, ftAverages;
         bool ExportSkips(const LightSource& light) const;
         std::map<std::pair<ConstObjectPtr, PreparedSetId>, ConstObjectPtr> placedObjects;
+        /// ScatteringFieldEntry's lights, kept for the part, finish and set they were collected for
+        std::vector<const LightSource*> fieldLights;
+        ConstObjectPtr fieldLightsPart = nullptr;
+        const FINISH* fieldLightsFinish = nullptr;
+        PreparedSetId fieldLightsSet = PreparedSetId(-1);
         /// The placed object holding `part`, which the shadow walk meets.
         ConstObjectPtr PlacedObject(ConstObjectPtr part, PreparedSetId preparedSetId);
         /// The mean of f(cos) over viewing directions, weighted by the cosine.

@@ -48,14 +48,18 @@
 #include "base/pov_err.h"
 
 #include "core/bounding/boundingbox.h"
+#include "core/lighting/lightsource.h"
+#include "core/lighting/photons.h"
 #include "core/lighting/scatteringmedium.h"
 #include "core/lighting/scatteringsolve.h"
 #include "core/lighting/subsurface.h"
+#include "core/material/media.h"
 #include "core/material/pattern.h"
 #include "core/material/pigment.h"
 #include "core/material/texture.h"
 #include "core/math/intersectiondepth.h"
 #include "core/render/ray.h"
+#include "core/render/trace.h"
 #include "core/scene/object.h"
 #include "core/scene/scenedata.h"
 #include "core/scene/tracethreaddata.h"
@@ -73,8 +77,43 @@ std::size_t ScatteringFieldGrid::Bytes() const
 {
     std::size_t bytes = kind.capacity() * sizeof(ScatteringVoxel);
     for (int c = 0; c < kChannels; c++)
-        bytes += (D[c].capacity() + sigmaA[c].capacity()) * sizeof(float);
-    return bytes;
+        bytes += (D[c].capacity() + sigmaA[c].capacity() + phi[c].capacity()) * sizeof(float);
+    // a hash set's node and bucket per part
+    return bytes + parts.size() * (sizeof(ConstObjectPtr) + 3 * sizeof(void*));
+}
+
+bool ScatteringFieldGrid::Exitance(const Vector3d& point, const Vector3d& normal, double light[kChannels]) const
+{
+    if (!Lit())
+        return false;
+    double u[3];
+    for (int a = 0; a < 3; a++)
+        u[a] = (point[a] - lower[a]) / step;
+    const double n[3] = { normal[X], normal[Y], normal[Z] };
+    static_assert(sizeof(ScatteringVoxel) == 1, "the exitance reads voxel kinds as bytes");
+    const std::uint8_t* kinds = reinterpret_cast<const std::uint8_t*>(kind.data());
+    const float* d[kChannels] = { D[0].data(), D[1].data(), D[2].data() };
+    const float* albedo[kChannels] = { sigmaA[0].data(), sigmaA[1].data(), sigmaA[2].data() };
+    const float* fluence[kChannels] = { phi[0].data(), phi[1].data(), phi[2].data() };
+    return scattering::Exitance<kChannels>(size, stepMM, kinds, d, albedo, fluence, u, n, light);
+}
+
+bool ScatteringFieldLight(const SceneData& scene, ConstObjectPtr part, PreparedSetId set, const Vector3d& point,
+                          const Vector3d& normal, MathColour& light)
+{
+    for (const auto& field : scene.scatteringFields)
+    {
+        const ScatteringFieldGrid* grid = field->Grid(set);
+        if ((grid == nullptr) || !grid->Lit() || (grid->parts.count(part) == 0))
+            continue;
+        double e[ScatteringFieldGrid::kChannels];
+        if (!grid->Exitance(point, normal, e))
+            continue;
+        for (int c = 0; c < ScatteringFieldGrid::kChannels; c++)
+            light[c] = ColourChannel(e[c]);
+        return true;
+    }
+    return false;
 }
 
 namespace
@@ -115,6 +154,8 @@ struct Material final
 struct Candidate final
 {
     ObjectPtr object;
+    ObjectPtr placed; ///< the prepared set's top-level object it is or belongs to
+    const FINISH* finish; ///< its material's, for the lights the render selects on it
     double lo[3], hi[3];
     std::uint16_t material;
     Role role;
@@ -229,6 +270,14 @@ struct Run final
     State state;
     std::uint16_t material;
     bool openA, openB; ///< ends at the window (or the domain's box) rather than at a face
+    std::int32_t face; ///< the hit it starts at, -1 at the window
+};
+
+struct Hit final
+{
+    double depth;
+    std::uint32_t item, at; ///< the candidate, and its intersection in the tracer's list
+    bool operator<(const Hit& o) const { return (depth < o.depth) || ((depth == o.depth) && (item < o.item)); }
 };
 
 /// A line's runs over a window; each worker has its own.
@@ -241,7 +290,8 @@ struct Tracer final
     std::uint32_t current = 0;
     std::vector<std::uint8_t> inside;
     std::vector<std::uint32_t> touched;
-    std::vector<std::pair<double, std::uint32_t>> hits;
+    std::vector<Hit> hits;
+    std::vector<Intersection> intersections;
     std::vector<Run> runs;
     std::vector<std::uint32_t> activeMembers, activeOccluders;
 
@@ -288,7 +338,8 @@ struct Tracer final
             const double depth = stack->top().Depth;
             if ((depth > 0.0) && (depth < length))
             {
-                hits.emplace_back(depth, item);
+                hits.push_back(Hit{ depth, item, std::uint32_t(intersections.size()) });
+                intersections.push_back(stack->top());
                 any = true;
             }
         }
@@ -305,6 +356,7 @@ struct Tracer final
             current = 1;
         }
         hits.clear();
+        intersections.clear();
         touched.clear();
         runs.clear();
         const Vector3d q = p + d * w0;
@@ -366,24 +418,25 @@ struct Tracer final
             return std::uint16_t(0);
         };
         State now = state();
-        runs.push_back(Run{ w0, w1, now, material(now), true, true });
-        for (const auto& hit : hits)
+        runs.push_back(Run{ w0, w1, now, material(now), true, true, -1 });
+        for (std::size_t h = 0; h < hits.size(); h++)
         {
-            const Candidate& c = (*candidates)[hit.second];
-            std::uint8_t& in = inside[hit.second];
+            const Hit& hit = hits[h];
+            const Candidate& c = (*candidates)[hit.item];
+            std::uint8_t& in = inside[hit.item];
             in ^= 1;
             std::vector<std::uint32_t>& active = (c.role == Role::Member) ? activeMembers : activeOccluders;
             if (in)
-                active.push_back(hit.second);
+                active.push_back(hit.item);
             else
-                active.erase(std::find(active.begin(), active.end(), hit.second));
+                active.erase(std::find(active.begin(), active.end(), hit.item));
             const State after = state();
             if (after == now)
                 continue;
-            const double at = w0 + hit.first;
+            const double at = w0 + hit.depth;
             runs.back().b = at;
             runs.back().openB = false;
-            runs.push_back(Run{ at, w1, after, material(after), false, true });
+            runs.push_back(Run{ at, w1, after, material(after), false, true, std::int32_t(h) });
             now = after;
         }
         for (std::uint32_t item : touched)
@@ -483,6 +536,20 @@ static bool PlainColour(const PIGMENT* pigment, MathColour& colour)
     return false;
 }
 
+/// A worker's shading of the light entering members' faces, as a render thread's.
+struct Shader final
+{
+    struct Cooperate final : Trace::CooperateFunctor { void operator()() override {} };
+    Shader(std::shared_ptr<SceneData> scene, TraceThreadData* td) :
+        trace(scene, td, QualityFlags(9), cooperate, media, radiosity), media(td, &trace, &photons),
+        photons(&scene->GetPreparedSet(0).surfacePhotonMap, scene->photonSettings) {}
+    Cooperate cooperate;
+    Trace::RadiosityFunctor radiosity;
+    Trace trace;
+    MediaFunction media;
+    PhotonGatherer photons;
+};
+
 struct Builder final
 {
     std::shared_ptr<SceneData> scene;
@@ -491,18 +558,54 @@ struct Builder final
     const std::function<void()>& cooperate;
     std::vector<std::unique_ptr<TraceThreadData>> helpers;
     std::size_t threads;
+    std::vector<std::vector<LightSource*>> savedLights;
+    std::vector<std::unique_ptr<Shader>> shaders;
 
     Builder(std::shared_ptr<SceneData> s, TraceThreadData* t, const std::function<void()>& c) :
         scene(s), td(t), progress(t->preparationProgress), cooperate(c)
     {
         threads = std::max(1u, scene->workThreads);
         for (std::size_t worker = 1; worker < threads; worker++)
+        {
             helpers.emplace_back(new TraceThreadData(scene, worker, false));
+            helpers.back()->stochasticRandomSeedBase = td->stochasticRandomSeedBase;
+        }
+        // each worker its own copies of the lights, as a render thread holds them
+        for (std::size_t worker = 0; worker < threads; worker++)
+        {
+            std::vector<LightSource*> lights;
+            for (LightSource* light : scene->lightSources)
+            {
+                LightSource* const copy = static_cast<LightSource*>(Copy_Object(light));
+                if (copy->Photon_Only)
+                {
+                    copy->colour.Clear();
+                    copy->Media_Interaction = false;
+                }
+                lights.push_back(copy);
+            }
+            savedLights.push_back(std::move(Thread(worker)->lightSources));
+            Thread(worker)->lightSources = std::move(lights);
+        }
+        shaders.resize(threads);
     }
     ~Builder()
     {
+        shaders.clear();
+        for (std::size_t worker = 0; worker < savedLights.size(); worker++)
+        {
+            for (LightSource* light : Thread(worker)->lightSources)
+                Destroy_Object(light);
+            Thread(worker)->lightSources = std::move(savedLights[worker]);
+        }
         for (const auto& helper : helpers)
             td->Stats() += helper->Stats();
+    }
+    Trace& Shading(std::size_t worker)
+    {
+        if (!shaders[worker])
+            shaders[worker].reset(new Shader(scene, Thread(worker)));
+        return shaders[worker]->trace;
     }
     TraceThreadData* Thread(std::size_t worker) const { return (worker == 0) ? td : helpers[worker - 1].get(); }
     void Stop() const
@@ -530,7 +633,9 @@ struct Builder final
             progress->Warn(text);
     }
 
-    void Build(ScatteringFieldSettings& field, std::size_t fieldIndex);
+    /// The field's grid in a prepared set, or one an earlier set built with the same members and lights.
+    std::shared_ptr<ScatteringFieldGrid> Build(ScatteringFieldSettings& field, std::size_t fieldIndex, PreparedSetId set,
+                                               std::vector<std::pair<std::vector<const void*>, std::shared_ptr<ScatteringFieldGrid>>>& built);
     scattering::Ledger Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system);
 };
 
@@ -539,7 +644,8 @@ static std::string Label(const ScatteringFieldSettings& field)
     return field.name.empty() ? ("the scattering_field at " + field.where) : ("scattering_field \"" + field.name + "\"");
 }
 
-void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
+std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex, PreparedSetId set,
+                                                    std::vector<std::pair<std::vector<const void*>, std::shared_ptr<ScatteringFieldGrid>>>& built)
 {
     const double mm = scene->mmPerUnit;
     const std::string label = Label(field);
@@ -596,16 +702,23 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
     // are separate bodies to the splat, which counts overlaps itself, and a child each keeps the bins small
     struct Leaf final
     {
-        ObjectPtr object;
+        ObjectPtr object, placed;
         const TEXTURE* texture;
         const Interior* interior;
     };
     std::vector<Leaf> leaves;
+    ObjectPtr placed = nullptr;
     const std::function<void(ObjectPtr, const TEXTURE*, const Interior*)> flatten = [&](ObjectPtr object, const TEXTURE* texture,
                                                                                          const Interior* interior)
     {
         if ((object->Type & LIGHT_SOURCE_OBJECT) || !object->scatteringFieldMember)
             return;
+        // an emitting surface is a source whatever its shape
+        if (object->surfaceLight)
+        {
+            leaves.push_back(Leaf{ object, placed, nullptr, nullptr });
+            return;
+        }
         if (object->Texture != nullptr)
             texture = object->Texture;
         if (object->interior != nullptr)
@@ -621,10 +734,13 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
         // point) has no inside to measure and belongs to the ordinates model
         if (Test_Flag(object, INFINITE_FLAG) || (object->Type & (PATCH_OBJECT | NO_INSIDE_OBJECT)))
             return;
-        leaves.push_back(Leaf{ object, (texture != nullptr) ? texture : FirstTexture(object), interior });
+        leaves.push_back(Leaf{ object, placed, (texture != nullptr) ? texture : FirstTexture(object), interior });
     };
-    for (ObjectPtr object : scene->GetPreparedSet(0).objects)
+    for (ObjectPtr object : scene->GetPreparedSet(set).objects)
+    {
+        placed = object;
         flatten(object, nullptr, nullptr);
+    }
     for (const Leaf& leaf : leaves)
     {
         ObjectPtr object = leaf.object;
@@ -665,8 +781,9 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
         if ((m.role == Role::Member) && (leaf.interior != nullptr) && (scene->legacyIorStack || scene->dielectrics))
             m.eta = leaf.interior->IOR / scene->atmosphereIOR;
         const auto q = [](double v, double unit) { return long(std::lround(v / unit)); };
-        const auto key = std::make_tuple(int(m.role), q(m.reflectance[0], 1.0 / 1024), q(m.reflectance[1], 1.0 / 1024),
-                                         q(m.reflectance[2], 1.0 / 1024), q(std::log(1e-6 + m.translucency[0]), 0.01),
+        // a face that reflects everything stays apart from one that keeps a little: only the second lets light out
+        const auto r = [&](double v) { return (v >= 1.0) ? 1025l : std::min(1024l, q(v, 1.0 / 1024)); };
+        const auto key = std::make_tuple(int(m.role), r(m.reflectance[0]), r(m.reflectance[1]), r(m.reflectance[2]), q(std::log(1e-6 + m.translucency[0]), 0.01),
                                          q(std::log(1e-6 + m.translucency[1]), 0.01), q(std::log(1e-6 + m.translucency[2]), 0.01), q(m.eta, 1e-3));
         auto found = materialIndex.find(key);
         if (found == materialIndex.end())
@@ -707,6 +824,8 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
         kept.objects++;
         Candidate candidate;
         candidate.object = object;
+        candidate.placed = leaf.placed;
+        candidate.finish = finish;
         for (int a = 0; a < 3; a++)
         {
             candidate.lo[a] = lo[a];
@@ -718,6 +837,25 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
         (candidate.role == Role::Member ? grid->members : grid->occluders)++;
     }
     grid->materials = materials.size();
+    // the members, everything that can shade the light entering them, and the lights
+    std::vector<const void*> signature;
+    for (const Candidate& c : candidates)
+        signature.push_back(c.object);
+    signature.push_back(nullptr);
+    for (ObjectPtr object : scene->GetPreparedSet(set).objects)
+        signature.push_back(object);
+    signature.push_back(nullptr);
+    {
+        const PreparedSet& view = scene->GetPreparedSet(set);
+        for (unsigned int light : view.globalLights)
+            signature.push_back(reinterpret_cast<const void*>(std::uintptr_t(light) + 1));
+        signature.push_back(nullptr);
+        for (bool in : view.groupLightIn)
+            signature.push_back(reinterpret_cast<const void*>(std::uintptr_t(in) + 1));
+    }
+    for (const auto& earlier : built)
+        if (earlier.first == signature)
+            return earlier.second;
     if (grid->members == 0)
         Warn(label + " holds no member: no object with a subsurface finish has its box centre inside the domain.");
 
@@ -804,6 +942,11 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
     std::vector<std::unique_ptr<Tracer>> tracers(threads);
     const double sliver = 1e-6 * step;
     const std::uint64_t salt = Rng::Mix(0x5CA77E12ull + fieldIndex);
+    // per voxel and channel: the light entering members' faces from air, summed over the lines as the faces are
+    std::vector<float> entering[kChannels];
+    const bool lit = (grid->members > 0) && (field.model != ScatteringModel::Ordinates);
+    for (int c = 0; lit && (c < kChannels); c++)
+        entering[c].assign(count, 0.0f);
     if (progress != nullptr)
         progress->AddWork(std::size_t(ny) * nz);
     For(std::size_t(ny) * nz, [&](std::size_t row, std::size_t worker)
@@ -811,6 +954,7 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
         if (!tracers[worker])
             tracers[worker].reset(new Tracer(candidates, bins, Thread(worker)));
         Tracer& tracer = *tracers[worker];
+        TraceThreadData* const thread = Thread(worker);
         const int j = int(row % ny), k = int(row / ny);
         for (int i = 0; i < nx; i++)
         {
@@ -819,6 +963,7 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
                 continue;
             Rng rng(salt ^ Rng::Mix(v + 1));
             double s[ChordSums::kCount] = {};
+            double light[kChannels] = { 0.0, 0.0, 0.0 };
             Votes members, occluders;
             const double vlo[3] = { grid->lower[0] + i * step, grid->lower[1] + j * step, grid->lower[2] + k * step };
             const double vhi[3] = { vlo[0] + step, vlo[1] + step, vlo[2] + step };
@@ -861,6 +1006,36 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
                 // a uniform point and direction meet the voxel along a chord in proportion to its length; weighting the
                 // line by the inverse of that chord makes every point of the voxel count alike
                 const double w = step / (s1 - s0);
+                // the member faces the line crosses in the voxel, each in the one voxel that holds it (half open)
+                for (std::size_t r = 1; r < runs.size(); r++)
+                {
+                    const Run& run = runs[r];
+                    if ((run.a < s0) || (run.a > s1) || ((run.state == State::Member) == (runs[r - 1].state == State::Member)))
+                        continue;
+                    const Vector3d at = p + d * run.a;
+                    if ((int(std::floor((at[X] - grid->lower[0]) / step)) != i) || (int(std::floor((at[Y] - grid->lower[1]) / step)) != j) ||
+                        (int(std::floor((at[Z] - grid->lower[2]) / step)) != k))
+                        continue;
+                    s[ChordSums::kFaces] += w;
+                    const bool into = (run.state == State::Member);
+                    if (!lit || (run.face < 0) || ((into ? runs[r - 1].state : run.state) != State::Air))
+                        continue;
+                    const Hit& hit = tracer.hits[run.face];
+                    const Candidate& member = candidates[hit.item];
+                    if (member.role != Role::Member)
+                        continue;
+                    Intersection& face = tracer.intersections[hit.at];
+                    Vector3d normal;
+                    face.Object->Normal(normal, &face, thread);
+                    normal.normalize();
+                    // the face's side toward the air the line crosses
+                    if ((dot(normal, d) > 0.0) == into)
+                        normal.invert();
+                    const std::uint64_t key = Rng::Mix(salt ^ Rng::Mix(v + 1) ^ (std::uint64_t(n) << 48) ^ (std::uint64_t(r) << 32));
+                    const MathColour e = Shading(worker).ScatteringFieldEntry(face, normal, member.placed, member.finish, set, key);
+                    for (int c = 0; c < kChannels; c++)
+                        light[c] += w * double(e[c]);
+                }
                 for (std::size_t r = 0; r < runs.size(); r++)
                 {
                     const Run& run = runs[r];
@@ -870,8 +1045,6 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
                     const double ovmm = w * ov * mm, lmm = l * mm, share = w * ov / l;
                     const bool closed = !run.openA && !run.openB;
                     s[ChordSums::kLength] += ovmm;
-                    if ((r > 0) && (run.a > s0) && ((run.state == State::Member) != (runs[r - 1].state == State::Member)))
-                        s[ChordSums::kFaces] += w;
                     switch (run.state)
                     {
                         case State::Member:
@@ -911,6 +1084,8 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
             }
             for (int q = 0; q < ChordSums::kCount; q++)
                 sums[v][q] = float(s[q]);
+            for (int c = 0; lit && (c < kChannels); c++)
+                entering[c][v] = float(light[c]);
             memberOf[v] = std::int16_t(members.Top());
             occluderOf[v] = std::int16_t(occluders.Top());
         }
@@ -947,7 +1122,7 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
 
     const char* dump = std::getenv("POV_SCATTERING_FIELD_DUMP");
     std::vector<ChordSums> raw;
-    if ((dump != nullptr) && (*dump != '\0'))
+    if ((dump != nullptr) && (*dump != '\0') && (set == 0))
         raw = sums;
 
     // pool each voxel's sums with its 26 neighbours': a voxel's few lines are a noisy measure of a structure about
@@ -1117,7 +1292,8 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
                 }
                 if (!(medium.D > 0.0) || !std::isfinite(medium.D))
                     medium.D = grid->stepMM / 3.0;
-                if (!std::isfinite(medium.sigmaA) || !(medium.sigmaA >= 0.0))
+                // an overflow (a tiny reach_scale) saturates below; only a meaningless value loses its absorption
+                if (!(medium.sigmaA >= 0.0))
                     medium.sigmaA = 0.0;
                 grid->D[c][v] = float(std::min(medium.D, 1e30));
                 grid->sigmaA[c][v] = float(std::min(medium.sigmaA, 1e30));
@@ -1131,7 +1307,8 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
     }
 
     const Structure whole = scattering::Measure(total);
-    grid->buildPeakBytes = double(grid->Bytes()) + double(count) * (sizeof(ChordSums) * (raw.empty() ? 1 : 2) + 3 * sizeof(std::int16_t)) +
+    grid->buildPeakBytes = double(grid->Bytes()) + double(count) * (sizeof(ChordSums) * (raw.empty() ? 1 : 2) + 3 * sizeof(std::int16_t) +
+                                                                    (lit ? kChannels * sizeof(float) : 0)) +
                            double(bins.first.capacity() + bins.items.capacity()) * sizeof(std::uint32_t);
     char line[512];
     std::snprintf(line, sizeof(line), "Scattering field %s: %dx%dx%d voxels of %.3g mm, %lu medium, %lu opaque; %lu members "
@@ -1193,59 +1370,167 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
             std::fclose(f);
         }
     }
-    // the diffusion solve; until the field gathers its own sources it runs on a source the check tool gives
+    // sources: the light entering members' faces from air that crosses their walls, 2 (sum of w E) / (samples h) per
+    // volume as faces are 2 (sum of w) / (samples h); why: tools/scattering-field/README.md#sources
+    const double perVolume = 2.0 / (double(field.samples) * grid->stepMM);
+    const double voxelVolume = grid->stepMM * grid->stepMM * grid->stepMM;
+    const std::string base = raw.empty() ? std::string() : std::string(dump) + "/field-" + std::to_string(fieldIndex);
+    std::vector<double> given;
     if (!raw.empty())
-    {
-        const std::string base = std::string(dump) + "/field-" + std::to_string(fieldIndex);
-        std::vector<double> Q;
-        bool given = false;
         if (FILE* f = std::fopen((base + ".q").c_str(), "rb"))
         {
-            Q.resize(count * kChannels);
-            given = std::fread(Q.data(), sizeof(double), Q.size(), f) == Q.size();
+            given.resize(count * kChannels);
+            if (std::fread(given.data(), sizeof(double), given.size(), f) != given.size())
+                given.clear();
             std::fclose(f);
         }
-        if (given)
+    const auto crossing = [&](std::size_t v, int c)
+    {
+        if ((grid->kind[v] != ScatteringVoxel::Medium) || (materialOf[v] < 0))
+            return 0.0;
+        const Material& m = materials[materialOf[v]];
+        const WallTable* table = wallOf(m, c);
+        if (table == nullptr)
+            return 0.0;
+        const WallResponse wall = table->At(thicknessOf(v, m));
+        return (wall.specular < 1.0) ? wall.transmitted / (1.0 - wall.specular) : 0.0;
+    };
+    std::vector<double> Q;
+    for (int c = 0; c < kChannels; c++)
+    {
+        double in = 0.0, carried = 0.0;
+        for (std::size_t v = 0; lit && (v < count); v++)
+            if (grid->kind[v] == ScatteringVoxel::Medium)
+            {
+                const double e = double(entering[c][v]) * perVolume;
+                in += e;
+                carried += e * crossing(v, c);
+            }
+        grid->entering[c] = in * voxelVolume;
+        grid->carried[c] = carried * voxelVolume;
+    }
+    if ((field.model == ScatteringModel::Ordinates) && (grid->members > 0))
+        Warn(label + ": model ordinates (thin sheets) does not carry light in this build; the field gives off none.");
+    const bool sourced = !given.empty() || (grid->carried[0] > 0.0) || (grid->carried[1] > 0.0) || (grid->carried[2] > 0.0);
+    double solveBytes = 0.0;
+    std::string ledgers;
+    FILE* sourceFile = (!raw.empty() && sourced) ? std::fopen((base + ".src").c_str(), "wb") : nullptr;
+    FILE* phiFile = (!raw.empty() && sourced) ? std::fopen((base + ".phi").c_str(), "wb") : nullptr;
+    if (sourced)
+    {
+        scattering::DiffusionSystem system;
+        Q.resize(count);
+        for (int c = 0; c < kChannels; c++)
         {
-            scattering::DiffusionSystem system;
-            std::vector<double> phi(count * kChannels);
-            std::string ledgers;
-            for (int c = 0; c < kChannels; c++)
-            {
-                const auto start = std::chrono::steady_clock::now();
-                const scattering::Ledger ledger = Solve(*grid, c, Q.data() + c * count, system);
-                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-                std::copy(system.Phi().begin(), system.Phi().end(), phi.begin() + c * count);
-                char text[512];
-                std::snprintf(text, sizeof(text), "%s{\"source\": %.17g, \"absorbed\": %.17g, \"leaked\": %.17g, \"occluded\": %.17g, "
-                              "\"trapped\": %.17g, \"imbalance\": %.17g, \"iterations\": %d, \"residual\": %.17g, \"converged\": %s, "
-                              "\"seconds\": %.6g, \"bytes\": %lu}", c ? ", " : "", ledger.source, ledger.absorbed, ledger.leaked,
-                              ledger.occluded, ledger.trapped, ledger.Imbalance(), ledger.iterations, ledger.residual,
-                              ledger.converged ? "true" : "false", seconds, (unsigned long)system.Bytes());
-                ledgers += text;
-                std::snprintf(text, sizeof(text), "Scattering field %s: channel %d solved in %d iterations (%.3gs, %.1f MiB), "
-                              "energy imbalance %.2g", field.name.empty() ? field.where.c_str() : ("\"" + field.name + "\"").c_str(), c,
-                              ledger.iterations, seconds, system.Bytes() / 1048576.0, ledger.Imbalance());
-                Note(text);
-                if (!ledger.converged)
-                    Warn(label + ": the diffusion solve of channel " + std::to_string(c) + " stopped at relative residual " +
-                         std::to_string(ledger.residual) + " without converging.");
-                if (ledger.trapped > 0.0)
-                    Warn(label + ": light is given off inside a region that neither absorbs nor lets light out; it is left out.");
-            }
-            if (FILE* f = std::fopen((base + ".phi").c_str(), "wb"))
-            {
-                std::fwrite(phi.data(), sizeof(double), phi.size(), f);
-                std::fclose(f);
-            }
-            if (FILE* f = std::fopen((base + ".ledger.json").c_str(), "w"))
-            {
-                std::fprintf(f, "[%s]\n", ledgers.c_str());
-                std::fclose(f);
-            }
+            if (!given.empty())
+                std::copy(given.begin() + c * count, given.begin() + (c + 1) * count, Q.begin());
+            else
+                For((count + 4095) / 4096, [&](std::size_t chunk, std::size_t)
+                {
+                    for (std::size_t v = chunk * 4096; v < std::min(count, (chunk + 1) * 4096); v++)
+                        Q[v] = lit ? double(entering[c][v]) * perVolume * crossing(v, c) : 0.0;
+                });
+            const auto start = std::chrono::steady_clock::now();
+            const scattering::Ledger ledger = Solve(*grid, c, Q.data(), system);
+            solveBytes = std::max(solveBytes, double(system.Bytes() + Q.capacity() * sizeof(double)));
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            grid->phi[c].resize(count);
+            const std::vector<double>& phi = system.Phi();
+            for (std::size_t v = 0; v < count; v++)
+                grid->phi[c][v] = float(phi[v]);
+            if (sourceFile != nullptr)
+                std::fwrite(Q.data(), sizeof(double), count, sourceFile);
+            if (phiFile != nullptr)
+                std::fwrite(phi.data(), sizeof(double), count, phiFile);
+            char text[512];
+            std::snprintf(text, sizeof(text), "%s{\"source\": %.17g, \"absorbed\": %.17g, \"leaked\": %.17g, \"occluded\": %.17g, "
+                          "\"trapped\": %.17g, \"imbalance\": %.17g, \"iterations\": %d, \"residual\": %.17g, \"converged\": %s, "
+                          "\"seconds\": %.6g, \"bytes\": %lu, \"entering\": %.17g, \"carried\": %.17g}", c ? ", " : "", ledger.source,
+                          ledger.absorbed, ledger.leaked, ledger.occluded, ledger.trapped, ledger.Imbalance(), ledger.iterations,
+                          ledger.residual, ledger.converged ? "true" : "false", seconds, (unsigned long)system.Bytes(),
+                          grid->entering[c], grid->carried[c]);
+            ledgers += text;
+            std::snprintf(text, sizeof(text), "Scattering field %s: channel %d: %.4g entering members' faces, %.4g carried into "
+                          "the field; solved in %d iterations (%.3gs, %.1f MiB), %.3g absorbed, %.3g out of its domain, %.3g into "
+                          "occluders, imbalance %.2g", field.name.empty() ? field.where.c_str() : ("\"" + field.name + "\"").c_str(),
+                          c, grid->entering[c], grid->carried[c], ledger.iterations, seconds, system.Bytes() / 1048576.0,
+                          ledger.absorbed, ledger.leaked, ledger.occluded, ledger.Imbalance());
+            Note(text);
+            if (!ledger.converged)
+                Warn(label + ": the diffusion solve of channel " + std::to_string(c) + " stopped at relative residual " +
+                     std::to_string(ledger.residual) + " without converging.");
+            if (ledger.trapped > 0.0)
+                Warn(label + ": light is given off inside a region that neither absorbs nor lets light out; it is left out.");
         }
     }
-    field.grid = grid;
+    else if (grid->members > 0)
+        Note("Scattering field " + (field.name.empty() ? field.where : "\"" + field.name + "\"") +
+             ": no light enters its members' faces, so it gives off none.");
+    if (sourceFile != nullptr)
+        std::fclose(sourceFile);
+    if (phiFile != nullptr)
+        std::fclose(phiFile);
+    if (!raw.empty() && sourced)
+        if (FILE* f = std::fopen((base + ".ledger.json").c_str(), "w"))
+        {
+            std::fprintf(f, "[%s]\n", ledgers.c_str());
+            std::fclose(f);
+        }
+    // every part of every member, as a hit on it names it
+    {
+        const std::function<void(ConstObjectPtr)> add = [&](ConstObjectPtr object)
+        {
+            grid->parts.insert(object);
+            if (object->Type & IS_COMPOUND_OBJECT)
+                for (ObjectPtr child : static_cast<const CSG*>(object)->children)
+                    add(child);
+        };
+        for (const Candidate& c : candidates)
+            if (c.role == Role::Member)
+                add(c.object);
+    }
+    // the check tool's probes: points and normals in, the field's exitance there out
+    if (!raw.empty() && grid->Lit())
+        if (FILE* f = std::fopen((base + ".probe").c_str(), "rb"))
+        {
+            std::vector<double> probes;
+            double record[6];
+            while (std::fread(record, sizeof(double), 6, f) == 6)
+                probes.insert(probes.end(), record, record + 6);
+            std::fclose(f);
+            if (FILE* o = std::fopen((base + ".exit").c_str(), "wb"))
+            {
+                for (std::size_t at = 0; at < probes.size(); at += 6)
+                {
+                    double light[kChannels] = { -1.0, -1.0, -1.0 };
+                    grid->Exitance(Vector3d(probes[at], probes[at + 1], probes[at + 2]),
+                                   Vector3d(probes[at + 3], probes[at + 4], probes[at + 5]), light);
+                    std::fwrite(light, sizeof(double), kChannels, o);
+                }
+                std::fclose(o);
+            }
+        }
+    // a field no light enters gives off none: only its statistics stay
+    if (!grid->Lit())
+    {
+        std::vector<ScatteringVoxel>().swap(grid->kind);
+        for (int c = 0; c < kChannels; c++)
+        {
+            std::vector<float>().swap(grid->D[c]);
+            std::vector<float>().swap(grid->sigmaA[c]);
+        }
+    }
+    {
+        const double enteringBytes = lit ? double(count) * kChannels * sizeof(float) : 0.0;
+        grid->buildPeakBytes = std::max(grid->buildPeakBytes, double(grid->Bytes()) + enteringBytes + solveBytes);
+        char text[256];
+        std::snprintf(text, sizeof(text), "Scattering field %s: keeps %.1f MiB for the render, %.1f MiB at most while built and solved",
+                      field.name.empty() ? field.where.c_str() : ("\"" + field.name + "\"").c_str(), grid->Bytes() / 1048576.0,
+                      grid->buildPeakBytes / 1048576.0);
+        Note(text);
+    }
+    built.emplace_back(std::move(signature), grid);
+    return grid;
 }
 
 scattering::Ledger Builder::Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system)
@@ -1276,8 +1561,20 @@ void PrepareScatteringFields(TraceThreadData *td, const std::function<void()>& c
     if (td->preparationProgress)
         td->preparationProgress->Begin("fields", 0);
     Builder builder(scene, td, cooperate);
+    // each prepared set whose filter keeps the field gets its grid; set 0 is the scene's own, whose filter the parse applied
+    std::vector<const TagFilter*> filters(scene->preparedSets.size(), nullptr);
+    for (const auto& entry : scene->preparedSetFilters)
+        if (entry.second < filters.size())
+            filters[entry.second] = &entry.first;
     for (std::size_t index = 0; index < scene->scatteringFields.size(); index++)
-        builder.Build(*scene->scatteringFields[index], index);
+    {
+        ScatteringFieldSettings& field = *scene->scatteringFields[index];
+        std::vector<std::pair<std::vector<const void*>, std::shared_ptr<ScatteringFieldGrid>>> built;
+        field.grids.assign(scene->preparedSets.size(), nullptr);
+        for (PreparedSetId set = 0; set < scene->preparedSets.size(); set++)
+            if ((filters[set] == nullptr) || MatchesTags(field.tags, *filters[set]))
+                field.grids[set] = builder.Build(field, index, set, built);
+    }
     if (td->preparationProgress)
         td->preparationProgress->End();
 }

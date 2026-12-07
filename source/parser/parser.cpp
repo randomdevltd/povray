@@ -8408,8 +8408,6 @@ void Parser::Parse_Scattering_Field(ObjectPtr object)
         if (ScatteringDomainsCross(field->domain, other->domain))
             Error("The scattering_field at %s overlaps the one at %s only partly; nest one domain inside the other or "
                   "keep them apart.", field->where.c_str(), other->where.c_str());
-    if (sceneData->scatteringFields.empty())
-        Warning("scattering_field is parsed and checked, but this build does not carry light through it yet.");
     sceneData->scatteringFields.push_back(std::move(field));
 }
 

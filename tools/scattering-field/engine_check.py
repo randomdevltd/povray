@@ -9,7 +9,7 @@ runs the renderer with POV_SCATTERING_FIELD_DUMP so it writes its voxel grid, an
   voxels' own pooled measurements, with the wall walked at their exact thickness;
 - (stage 4) the solved field: given a source file, the engine's fluence against field_solve.Field on the engine's grid.
 
-Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear] [solve]
+Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear] [solve|couple]
 The povray command may be several words (a container run); the scene and dump live in the work dir, which the command
 must see under the same path. Prints a JSON report and exits 1 when a comparison is out of tolerance.
 """
@@ -37,12 +37,12 @@ FIELDS = ["length", "solid", "opaque", "faces", "air", "air_inverse", "air_squar
 CORE = ((64.0, 38.4, 64.0), (112.0, 76.8, 112.0), 0.72)  # an opaque box in the pile and its albedo, for the solve
 
 
-def scene(path, pigment, translucency, core=False):
+def scene(path, pigment, translucency, core=False, light="light_source { <0, 1000, -1000> rgb 1 }"):
     g = hg.BrickGeometry(bond=True, gap_y=0.0)
     lines = ["#version 3.8;",
              "global_settings { assumed_gamma 1 mm_per_unit 1 subsurface { method 2 } }",
              "camera { location <80, 300, -400> look_at <80, 50, 80> }",
-             "light_source { <0, 1000, -1000> rgb 1 }",
+             light,
              "#declare Flesh = material { texture { pigment { rgb %g } finish { diffuse 1 subsurface { translucency %g } } } "
              "interior { ior 1.5 } }" % (pigment, translucency),
              "union {"]
@@ -138,7 +138,8 @@ def compare(name, got, want, tolerance, report):
 
 def run(povray, work, pov, keep_source=False):
     """One render (no antialiasing) that dumps the field's grid; earlier dumps are removed first."""
-    for name in ("field-0.json", "field-0.bin", "field-0.phi", "field-0.ledger.json") + (() if keep_source else ("field-0.q",)):
+    for name in ("field-0.json", "field-0.bin", "field-0.phi", "field-0.ledger.json", "field-0.src", "field-0.exit") + \
+            (() if keep_source else ("field-0.q", "field-0.probe")):
         if os.path.exists(os.path.join(work, name)):
             os.remove(os.path.join(work, name))
     env = dict(os.environ, POV_SCATTERING_FIELD_DUMP=work)
@@ -201,6 +202,259 @@ def solve_check(povray, work, pigment, translucency):
     sys.exit(0 if ok else 1)
 
 
+def fresnel_t(cos, eta=1.5):
+    """Trace::ComputeFt: unpolarised Fresnel transmission into the flesh at this cosine."""
+    g = np.sqrt(np.maximum(eta * eta + cos * cos - 1.0, 0.0))
+    F = 0.5 * (g - cos) ** 2 / (g + cos) ** 2 * (1.0 + (cos * (g + cos) - 1.0) ** 2 / (cos * (g - cos) + 1.0) ** 2)
+    return 1.0 - np.clip(F, 0.0, 1.0)
+
+
+def pile_boxes(g):
+    """scene()'s bricks as outer and inner (cavity) boxes, each (n, 2, 3)."""
+    span, h = g.px - g.gap_x, g.py - g.gap_y
+    outer, inner = [], []
+    for cy in range(LAYERS):
+        off = (cy % 2) * 0.5 * g.px
+        for cx in range(NB):
+            for cz in range(NB):
+                x, y, z = cx * g.px + off, cy * g.py, cz * g.px + off
+                outer.append([[x, y, z], [x + span, y + h, z + span]])
+                inner.append([[x + g.wall, y - 0.1, z + g.wall], [x + span - g.wall, y + h - g.top, z + span - g.wall]])
+    return np.array(outer), np.array(inner)
+
+
+def _slabs(o, d, box):
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inv = 1.0 / d
+        ta = (box[None, :, 0, :] - o[:, None, :]) * inv[:, None, :]
+        tb = (box[None, :, 1, :] - o[:, None, :]) * inv[:, None, :]
+    lo = np.nan_to_num(np.minimum(ta, tb), nan=-np.inf)
+    hi = np.nan_to_num(np.maximum(ta, tb), nan=np.inf)
+    return lo.max(-1), hi.min(-1), lo.argmax(-1), hi.argmin(-1)
+
+
+def first_faces(o, d, outer, inner, chunk=256):
+    """Each ray's first entry into a brick's shell: the cosine there (0 for a ray that meets none)."""
+    cosines = np.zeros(len(o))
+    for at in range(0, len(o), chunk):
+        oo, dd = o[at:at + chunk], d[at:at + chunk]
+        t0o, t1o, a0o, _ = _slabs(oo, dd, outer)
+        t0i, t1i, _, a1i = _slabs(oo, dd, inner)
+        hit, cavity = t0o < t1o, t0i < t1i
+        opening = cavity & (t0i < t0o) & (t0o < t1i)
+        c1 = np.where(hit & ~opening & (t0o > 1e-9), t0o, np.inf)
+        c2 = np.where(hit & cavity & (t1i > t0o) & (t1i < t1o) & (t1i > 1e-9), t1i, np.inf)
+        t = np.minimum(c1, c2)
+        axis = np.where(c1 <= c2, a0o, a1i)
+        best = t.argmin(axis=1)
+        rows = np.arange(len(oo))
+        found = np.isfinite(t[rows, best])
+        cosines[at:at + chunk] = np.where(found, np.abs(dd[rows, axis[rows, best]]), 0.0)
+    return cosines
+
+
+def exitance(grid, c, point, normal):
+    """scatteringfield.cpp ScatteringFieldGrid::Exitance, independently: phi/4 + J.n/2, trilinear between voxel
+    centres, a corner off the medium mirroring its medium neighbours through their Robin faces."""
+    meta = grid["meta"]
+    n = meta["size"]
+    lower, step, h = np.array(meta["lower"]), meta["step"], meta["step_mm"]
+    phi, D, alb, kind = grid["phi"][c], grid["D"][c], grid["sigma_a"][c], grid["kind"]
+    u = (np.asarray(point) - lower) / step - 0.5
+    if np.any(u < -0.5) or np.any(u > np.array(n) - 0.5):
+        return None
+    base = np.floor(u).astype(int)
+    t = u - base
+    nn = np.asarray(normal) / np.linalg.norm(normal)
+
+    def at(i):
+        return (i[2], i[1], i[0])
+
+    def inside(i):
+        return all(0 <= i[a] < n[a] for a in range(3))
+
+    def medium(i):
+        return inside(i) and kind[at(i)] == 1
+
+    def robin(dv, i):
+        rho = alb[at(i)] if inside(i) and kind[at(i)] == 2 else 0.0
+        A = np.inf if rho >= 1.0 else (1.0 + max(rho, 0.0)) / (1.0 - max(rho, 0.0))
+        return A, (0.0 if np.isinf(A) else 1.0 / (2.0 * A + h / (2.0 * dv)))
+
+    corners = []
+    for q in range(8):
+        i = [base[a] + ((q >> a) & 1) for a in range(3)]
+        if not medium(i):
+            corners.append((i, None))
+            continue
+        p0, dv = phi[at(i)], max(D[at(i)], 1e-30)
+        J = np.zeros(3)
+        for a in range(3):
+            flux = 0.0
+            for side in (-1, 1):
+                j = list(i)
+                j[a] += side
+                if medium(j):
+                    e = max(D[at(j)], 1e-30)
+                    out = 2.0 * dv * e / (dv + e) / h * (p0 - phi[at(j)])
+                else:
+                    out = p0 * robin(dv, j)[1]
+                flux += side * out
+            J[a] = 0.5 * flux
+        corners.append((i, (p0, J)))
+    values = []
+    for q in range(8):
+        i, value = corners[q]
+        if value is None:
+            ghosts = []
+            for a in range(3):
+                pi, pv = corners[q ^ (1 << a)]
+                if pv is None:
+                    continue
+                dv = max(D[at(pi)], 1e-30)
+                A, g = robin(dv, i)
+                out = pv[0] * g
+                face = pv[0] if np.isinf(A) else pv[0] / (1.0 + h / (4.0 * A * dv))
+                sign = 1.0 if i[a] > pi[a] else -1.0
+                J = pv[1].copy()
+                J[a] = 2.0 * sign * out - pv[1][a]
+                ghosts.append((2.0 * face - pv[0], J))
+            value = (np.mean([g[0] for g in ghosts]), np.mean([g[1] for g in ghosts], axis=0)) if ghosts else None
+        values.append(value)
+    weight, p, J = 0.0, 0.0, np.zeros(3)
+    for q, value in enumerate(values):
+        if value is None:
+            continue
+        w = np.prod([t[a] if (q >> a) & 1 else 1.0 - t[a] for a in range(3)])
+        weight += w
+        p += w * value[0]
+        J += w * value[1]
+    return max(0.0, (0.25 * p + 0.5 * J @ nn) / weight) if weight > 0 else None
+
+
+def couple_check(povray, work, pigment, translucency):
+    """Stage 5: the field's sources from real lights against a ray cast of the same pile, its solve on them against
+    field_solve.Field, the light it hands back against an independent evaluation, and its energy at the envelope."""
+    g = hg.BrickGeometry(bond=True, gap_y=0.0)
+    outer, inner = pile_boxes(g)
+    extent = NB * g.px + 0.5 * g.px - g.gap_x
+    centre = (5 * g.px + 0.5 * (g.px - g.gap_x), 6 * g.py + 0.5 * (g.py - g.top - 0.1), 5 * g.px + 0.5 * (g.px - g.gap_x))
+    cases = {
+        "face-lit": "light_source { <%g, 1000, %g> rgb 1 parallel point_at <%g, 0, %g> }" % ((0.5 * extent,) * 4),
+        "buried": "light_source { <%g, %g, %g> rgb 1 fade_power 2 }" % centre,
+    }
+    rng = np.random.default_rng(11)
+    report = {"flesh": [pigment, translucency], "cases": {}}
+    ok = True
+    for name, light in cases.items():
+        case = os.path.join(work, name)
+        os.makedirs(case, exist_ok=True)
+        pov = os.path.join(case, "pile.pov")
+        scene(pov, pigment, translucency, light=light)
+        run(povray, case, pov)
+        grid = load(case)
+        meta = grid["meta"]
+        size, lower, step, h = meta["size"], np.array(meta["lower"]), meta["step"], meta["step_mm"]
+        with open(os.path.join(case, "field-0.ledger.json")) as f:
+            ledgers = json.load(f)
+        entry = {"grid": size, "voxel_mm": h}
+        # the light entering the shells, by a ray cast of the same bricks
+        if name == "face-lit":
+            rays = 400000
+            o = np.column_stack([rng.uniform(-1, extent + 1, rays), np.full(rays, 200.0), rng.uniform(-1, extent + 1, rays)])
+            d = np.tile([0.0, -1.0, 0.0], (rays, 1))
+            cos = first_faces(o, d, outer, inner)
+            reference = float((fresnel_t(cos) * (cos > 0)).sum() * (extent + 2) ** 2 / rays)
+        else:
+            rays = 200000
+            d = rng.normal(size=(rays, 3))
+            d /= np.linalg.norm(d, axis=1)[:, None]
+            o = np.tile(centre, (rays, 1))
+            cos = first_faces(o, d, outer, inner)
+            reference = float((fresnel_t(cos) * (cos > 0)).sum() * 4.0 * np.pi / rays)
+        entry["entering"] = [ledgers[0]["entering"], reference]
+        # a light inside a cavity reads 3-5% low (16 to 256 lines per voxel); light from outside reads 1% low
+        ok &= compare(name + " entering", ledgers[0]["entering"], reference, 0.03 if name == "face-lit" else 0.06, entry)
+        entry["carried_share"] = ledgers[0]["carried"] / ledgers[0]["entering"]
+        # the solve on the engine's own sources
+        Q = np.fromfile(os.path.join(case, "field-0.src"), dtype=np.float64).reshape((3,) + tuple(size[::-1]))
+        medium = grid["kind"] == 1
+        outside = (grid["kind"] == 0).transpose(2, 1, 0)
+        worst = 0.0
+        for c in range(3):
+            D = np.where(medium, grid["D"][c], 0.0).transpose(2, 1, 0)
+            sa = np.where(medium, grid["sigma_a"][c], 0.0).transpose(2, 1, 0)
+            phi, ledger = fs.Field(D, sa, h, outside=outside).solve(Q[c].transpose(2, 1, 0), tol=1e-10)
+            m = medium.transpose(2, 1, 0)
+            engine = grid["phi"][c].transpose(2, 1, 0)
+            big = phi[m] > 1e-6 * phi[m].max()
+            worst = max(worst, float((np.abs(engine[m] - phi[m]) / phi[m])[big].max()))
+            if c == 0:
+                entry["ledger"] = {k: ledgers[0][k] for k in ("source", "absorbed", "leaked", "occluded", "imbalance", "iterations")}
+                entry["reference_leaked"] = ledger["leaked"]
+        entry["solve_worst_relative"] = worst
+        ok &= worst < 1e-5 and abs(ledgers[0]["imbalance"]) < 1e-7
+        # probes: the grid's outer faces (open: what leaves there is what the solve lets out), the pile's own envelope,
+        # and points anywhere with any normal
+        probes, kinds, areas = [], [], []
+        top = lower + np.array(size) * step
+        for a in range(3):
+            others = [b for b in range(3) if b != a]
+            for side, plane in ((-1, lower[a]), (1, top[a])):
+                for u in lower[others[0]] + (np.arange(size[others[0]]) + 0.5) * step:
+                    for v in lower[others[1]] + (np.arange(size[others[1]]) + 0.5) * step:
+                        p = np.zeros(3)
+                        p[a], p[others[0]], p[others[1]] = plane, u, v
+                        nrm = np.zeros(3)
+                        nrm[a] = side
+                        probes.append(np.concatenate([p, nrm]))
+                        kinds.append(0)
+                        areas.append(h * h)
+        hi = np.array([extent, LAYERS * g.py, extent])
+        fine = step / 2
+        for a in range(3):
+            others = [b for b in range(3) if b != a]
+            for side, plane in ((-1, 0.0), (1, hi[a])):
+                us = np.arange(fine / 2, hi[others[0]], fine)
+                vs = np.arange(fine / 2, hi[others[1]], fine)
+                for u in us:
+                    for v in vs:
+                        p = np.zeros(3)
+                        p[a], p[others[0]], p[others[1]] = plane, u, v
+                        nrm = np.zeros(3)
+                        nrm[a] = side
+                        probes.append(np.concatenate([p, nrm]))
+                        kinds.append(1)
+                        areas.append(fine * fine)
+        for _ in range(1500):
+            p = lower + rng.uniform(0.0, 1.0, 3) * (top - lower)
+            nrm = rng.normal(size=3)
+            probes.append(np.concatenate([p, nrm / np.linalg.norm(nrm)]))
+            kinds.append(2)
+            areas.append(0.0)
+        probes, kinds, areas = np.array(probes), np.array(kinds), np.array(areas)
+        probes.astype(np.float64).tofile(os.path.join(case, "field-0.probe"))
+        run(povray, case, pov, keep_source=True)
+        exits = np.fromfile(os.path.join(case, "field-0.exit"), dtype=np.float64).reshape(-1, 3)
+        grid = load(case)
+        python = np.array([exitance(grid, 0, pr[:3], pr[3:]) for pr in probes[kinds == 2]], dtype=float)
+        engine = exits[kinds == 2, 0]
+        scale = np.nanmax(python)
+        entry["exitance_worst_abs_over_max"] = float(np.nanmax(np.abs(engine - python)) / scale)
+        ok &= entry["exitance_worst_abs_over_max"] < 1e-4
+        sides = [float((exits[kinds == k, 0] * areas[kinds == k]).sum()) for k in (0, 1)]
+        entry["given_off_grid_faces"] = sides[0]
+        entry["given_off_envelope"] = sides[1]
+        entry["leaked"] = ledgers[0]["leaked"]
+        ok &= compare(name + " grid faces give off what leaks", sides[0], ledgers[0]["leaked"], 1e-3, entry)
+        # the medium reaches the grid's faces, past the pile, so the pile's own faces give off a little more than leaks
+        entry["envelope_over_leaked"] = sides[1] / ledgers[0]["leaked"]
+        report["cases"][name] = entry
+    report["ok"] = bool(ok)
+    print(json.dumps(report, indent=1))
+    sys.exit(0 if ok else 1)
+
+
 def main():
     povray = shlex.split(sys.argv[1])
     work = os.path.abspath(sys.argv[2])
@@ -209,6 +463,8 @@ def main():
     os.makedirs(work, exist_ok=True)
     if len(sys.argv) > 4 and sys.argv[4] == "solve":
         solve_check(povray, work, pigment, translucency)
+    if len(sys.argv) > 4 and sys.argv[4] == "couple":
+        couple_check(povray, work, pigment, translucency)
     pov = os.path.join(work, "pile.pov")
     geometry = scene(pov, pigment, translucency)
     run(povray, work, pov)

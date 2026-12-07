@@ -36,9 +36,12 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
+#include "core/coretypes.h"
 #include "core/core_fwd.h"
+#include "core/math/vector.h"
 #include "core/scene/tagfilter.h"
 
 namespace pov
@@ -62,15 +65,23 @@ struct ScatteringFieldGrid final
     int size[3] = { 0, 0, 0 };
     std::vector<ScatteringVoxel> kind;
     std::vector<float> D[kChannels], sigmaA[kChannels];
+    std::vector<float> phi[kChannels]; ///< the solved fluence; empty where no light enters the field
+    std::unordered_set<ConstObjectPtr> parts; ///< every part of every member, as a hit names it
 
     std::size_t Count() const { return std::size_t(size[0]) * size[1] * size[2]; }
     std::size_t Index(int i, int j, int k) const { return (std::size_t(k) * size[1] + j) * size[0] + i; }
     std::size_t Bytes() const;
+    bool Lit() const { return !phi[0].empty(); }
+    /// The light the field gives off at `point` (scene units) through a plane facing `normal`: the diffusion's outgoing
+    /// flux phi/4 + J.n/2, trilinear between voxel centres, with faces against occluders and open air exact. False outside.
+    bool Exitance(const Vector3d& point, const Vector3d& normal, double light[kChannels]) const;
 
     // what the build found, for statistics and messages
     std::size_t members = 0, occluders = 0, sources = 0, materials = 0;
     std::size_t mediumVoxels = 0, opaqueVoxels = 0;
     double buildPeakBytes = 0.0;
+    double entering[kChannels] = { 0.0, 0.0, 0.0 }; ///< light entering members' faces in the domain, power
+    double carried[kChannels] = { 0.0, 0.0, 0.0 };  ///< of it, what crosses their walls into the field
 };
 
 /// One `scattering_field` block. Membership is spatial: every object inside the domain takes part through its own
@@ -94,7 +105,10 @@ struct ScatteringFieldSettings final
     int orders = kDefaultOrders;    ///< ordinates: scattering orders 2..orders carried by the field
     int directions = kDefaultDirections;
     std::vector<std::string> tags;  ///< sorted and unique, as an object's
-    std::shared_ptr<ScatteringFieldGrid> grid; ///< built by the field preparation, after the bounds
+    /// per prepared set the field is in, built by the field preparation after the bounds; sets with the same members
+    /// and lights share one
+    std::vector<std::shared_ptr<ScatteringFieldGrid>> grids;
+    const ScatteringFieldGrid* Grid(PreparedSetId set) const { return (set < grids.size()) ? grids[set].get() : nullptr; }
 
     double CellBudget() const { return (resolution > 0.0) ? 0.0 : ((cells > 0.0) ? cells : kDefaultCells); }
 
@@ -104,10 +118,14 @@ struct ScatteringFieldSettings final
     ~ScatteringFieldSettings();
 };
 
-/// Builds every field's voxel grid over the main view's objects: the splat, the averaged medium and, where asked, the
-/// dump of tools/scattering-field/engine_check.py (POV_SCATTERING_FIELD_DUMP names a directory). Reports through the
-/// thread's preparation progress.
+/// Builds every field's grid in each prepared set (splat, sources, medium, solve); POV_SCATTERING_FIELD_DUMP names a
+/// directory for tools/scattering-field/engine_check.py.
 void PrepareScatteringFields(TraceThreadData *td, const std::function<void()>& cooperate);
+
+/// The light a scattering field gives off through a member's surface at `point`, facing `normal`, in a view of this
+/// prepared set; false where the object is no field's member.
+bool ScatteringFieldLight(const SceneData& scene, ConstObjectPtr part, PreparedSetId set, const Vector3d& point,
+                          const Vector3d& normal, MathColour& light);
 
 }
 
