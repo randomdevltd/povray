@@ -1324,6 +1324,7 @@ class Trace
             int sizeLevel = 0, depthLevel = kCloudNoDepthLevel; ///< on the map: depthLevel is the points' map level
             const surface_map::Instance *map = nullptr; ///< the object's surface map, for a bounded object
             int litLevel = 0; ///< on the map: the level whose cubes are the lit cells
+            int readLevel = 0; ///< on the map: the level whose cubes' reads the lit cells take their points from
             Vector3d origin = Vector3d(0.0); ///< where cell 0 starts: on the map its frame's origin
             SubsurfaceUnserved unserved = kUnservedSheet; ///< why the cloud could not be opened
             double size = 0.0, spacing = 0.0, reach = 0.0; ///< spacing: that of the cell holding the exit point
