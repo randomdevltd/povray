@@ -156,6 +156,9 @@ const double kSubsurfaceUncappedMB = 0.0;
 /// floor of 1 / sqrt(1.73) = 0.760 mm. A body whose colour varies over its surface, as the stock leaf's flesh does, takes
 /// the floor: the stock leaf's former 4096 over its area; see changes.txt.
 const double kSubsurfacePointsPerMM2 = 1.73;
+/// subsurface { bridge_gaps on } on a body: bridge its air gaps up to its materials' longest diffusion length instead of a
+/// stated width; see doc/html r3_6 and doc/PERF.md "Subsurface bridge_gaps".
+const double kSubsurfaceBridgeOn = -1.0;
 /// Memory method 2's boundary and layer tables keep for reuse, besides those render threads are using; see doc/PERF.md.
 const double kSubsurfaceTablesMB = 32.0;
 

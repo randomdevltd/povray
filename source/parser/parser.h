@@ -622,6 +622,8 @@ class Parser final
         int Parse_Lit_By_Tags();
         /// domain_cells N: an integer cell count from 1 to 1000000000
         DBL Parse_Domain_Cells();
+        /// bridge_gaps on | off | D: a gap width in millimetres, 0 for off, kSubsurfaceBridgeOn for on
+        DBL Parse_Bridge_Gaps();
         void Parse_Light_Attenuation(MediaLight& light, bool surface);
         std::shared_ptr<MediaLight> Parse_Light(bool surface = false);
         void Reject_Nested_Item(const char* block, const char* where);

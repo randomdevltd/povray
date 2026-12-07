@@ -93,6 +93,14 @@ their own `default { refraction { detail D domain_cells N } }`. For cells about 
 wide, write the product over the axes of `ceil(extent / w)` of the container's box.
 `domain_cells` is contextual.
 
+## Subsurface bodies
+
+An object's `subsurface { domain_cells N bridge_gaps D }` sets its method 2 point budget and the
+widest air gap, in millimetres, its light crosses as material. `bridge_gaps on` bridges to the
+body's longest diffusion length: in both syntaxes `on` and `off` after `bridge_gaps` are the
+words, not the numbers 1 and 0 they evaluate to elsewhere, so `bridge_gaps 1` is 1 mm. Both
+words of the block are contextual.
+
 ## Lights inside subsurface materials
 
 A volume `light` whose container overlaps a closed subsurface method 2 solid lights it
