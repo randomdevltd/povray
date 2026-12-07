@@ -443,7 +443,7 @@ class SubsurfaceCache final
         std::vector<UnservedObject> Unserved() const;
         /// Each bounded object's point budget as the clouds use it: its area on the map, domain_cells, and the spacing and map
         /// level they give, in scene units.
-        struct BudgetObject { std::string description; double area, budget, spacing; int level; };
+        struct BudgetObject { std::string description; double area, budget, spacing; int level; double bridge = 0.0; /* mm */ };
         void ReportBudget(const void *object, const BudgetObject& budget);
         std::vector<BudgetObject> Budgets() const;
         /// Whether a mesh's triangles close it: each edge shared by exactly two of them; computed once per mesh.

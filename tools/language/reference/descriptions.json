@@ -1275,8 +1275,8 @@
    "from": "doc/html/r3_6.html"
   },
   "bridge_gaps": {
-   "rank": 60,
-   "code": "subsurface { domain_cells INT bridge_gaps FLOAT | on | off }",
+   "rank": 32,
+   "code": "subsurface { bridge_gaps FLOAT }",
    "from": "doc/html/r3_6.html"
   },
   "brightness": {

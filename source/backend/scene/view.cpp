@@ -2010,13 +2010,15 @@ void View::GetStatistics(POVMS_Object& renderStats)
                       "subsurface light; discs bending %.0f, with points unfolded across creases %.0f; near field drawn at %.0f, with %.0f "
                       "shadow rays; lit as the exit point with no points near %.0f, with none facing in the disc %.0f; gathers with larger "
                       "cells %.0f; crossings dropped as inside on both sides %.0f, outside on both %.0f, closer than the probes %.0f, "
-                      "on open sheets %.0f; %.0f shading points below their minimum_influence lit as their exit point, without the cloud.",
+                      "on open sheets %.0f, on walls of bridged gaps %.0f; %.0f shading points on such walls lit by the points about them; %.0f "
+                      "shading points below their minimum_influence lit as their exit point, without the cloud.",
                       attempts, served, double(stats[Subsurface_Cloud_Pretrace]), double(stats[Subsurface_Cloud_Unserved]),
                       double(stats[Subsurface_Cloud_Bent]), double(stats[Subsurface_Cloud_Hidden]), double(stats[Subsurface_Cloud_Near_Field]),
                       double(stats[Subsurface_Cloud_Near_Rays]), double(stats[Subsurface_Cloud_Alone]), double(stats[Subsurface_Cloud_Empty_Disc]),
                       double(stats[Subsurface_Cloud_Lifted]), double(stats[Subsurface_Cloud_Dropped_Inside]),
                       double(stats[Subsurface_Cloud_Dropped_Outside]), double(stats[Subsurface_Cloud_Dropped_Thin]),
-                      double(stats[Subsurface_Cloud_Dropped_Sheet]), double(stats[Subsurface_Cloud_Estimated]));
+                      double(stats[Subsurface_Cloud_Dropped_Sheet]), double(stats[Subsurface_Cloud_Dropped_Bridged]),
+                      double(stats[Subsurface_Cloud_Bridged_Exit]), double(stats[Subsurface_Cloud_Estimated]));
         if (stats[Subsurface_Cloud_Internal_Read] + stats[Subsurface_Cloud_Internal_Estimate_Read] + stats[Subsurface_Cloud_Internal_Nearest] +
             stats[Subsurface_Cloud_Internal_Unserved] + stats[Subsurface_Cloud_Internal_Walked] > 0)
             messages.Info("Method 2 buried lights: %.0f shading points read their light from the cloud's points about them, %.0f of "
@@ -2071,8 +2073,13 @@ void View::GetStatistics(POVMS_Object& renderStats)
             messages.Info("Method 2 tables: %.0f boundaries and %.0f layer tables built, %.0f dropped for the %g MB cap, peak %.2f MB alive.",
                           cloud.boundaries, cloud.layers, cloud.evicted, kSubsurfaceTablesMB, cloud.tablesPeakBytes / 1048576.0);
             for (const auto& object : viewData.subsurfaceCache->Budgets())
-                messages.Info("Method 2 on the %s: area %.4g, domain_cells %.0f, points %.4g apart (surface map level %d).",
-                              object.description.c_str(), object.area, object.budget, object.spacing, object.level);
+            {
+                char bridged[64] = "";
+                if (object.bridge > 0.0)
+                    std::snprintf(bridged, sizeof(bridged), ", bridging air gaps up to %.4g mm", object.bridge);
+                messages.Info("Method 2 on the %s: area %.4g, domain_cells %.0f, points %.4g apart (surface map level %d)%s.",
+                              object.description.c_str(), object.area, object.budget, object.spacing, object.level, bridged);
+            }
             for (const auto& object : viewData.subsurfaceCache->Unserved())
                 if (object.reason == kUnservedFarPoints)
                     messages.Warning(kWarningGeneral, "Subsurface method 2 found no surface map point beyond one point's area of %.0f "

@@ -1482,6 +1482,49 @@ does the same until σ·τ passes 15, so this is not a case of its own. Against 
 at 2896; its disc integral is within 10⁻⁴ out to 2896, and
 its ratio through to the far face 2.6% low. It is left as it is.
 
+## Subsurface bridge_gaps
+
+`subsurface { bridge_gaps D }` on a method 2 body treats air gaps narrower than D millimetres as the body's material for
+its subsurface light. A wall of bricks with 0.2 mm joints rendered as one body otherwise has a surface map point on every
+joint wall: light enters a 0.2 mm slit hardly at all, so those points are dark, and the gather's normalised mean over the
+points within reach (`ComputeMapDiffusion`, `MapFarShare`) averages them in, which greys every brick near its edges. Each
+brick's depth runs, crease and step tests and a buried light's paths also stop at its own joints. Overlapping the bricks
+removes all of that and the joints with it.
+
+What bridging changes, all in `trace.cpp` unless noted:
+
+- **Points.** A map point whose outward normal meets the body again within D (`BridgedFace`, one ray of length D) is a
+  joint wall: `MapPointBridged` drops it from the cells (`TakeMapPoints`) and from the area that sets the body's level
+  (`FindSubsurfaceParts`), as faces inside on both sides already are. The crossing lines of an unbounded object drop
+  such crossings too. The statistics count them ("on walls of bridged gaps").
+- **Runs through the material.** Where `MaterialRun` (escape runs, thin-part depth on the line grid) or `MaterialEnd`
+  (depth under a shading point on the map, single scattering's entry) find the material ending, `BridgesGap` casts on
+  along the run: a crossing back into the body within D over |cos| of the face left (the gap's width square to that face,
+  at most 16 D along the run) makes the air material and the run carries on from the far face. In `MaterialRun` a
+  bridged gap counts its two faces against `kThinFaces`, as two overlapping members' faces would.
+- **Crease and step probes** (`CreaseInMaterial`, `StepInMaterial`) ask `MaterialAt`: inside, or the body lies on both
+  sides of the point within D along an axis or the caller's lean direction.
+- **Buried lights.** `FindSubsurfaceInternalBoundary` (`core/lighting/subsurfaceinternalboundary.h`) takes a run without
+  material between two crossings as material when `SubsurfaceBridgesRun` calls it a gap by the same rule. A walk may now
+  scatter inside a gap; when its next ray leaves by the gap's mouth (no crossing, or a first run of unbridged air) the
+  light leaves at the walk's own point.
+- **Shading points on a joint wall** (seen looking into a joint) have no points of their own face: the near disc takes the
+  far points' estimate of the face about them (`own.At`) instead of the light entering in the slit.
+
+Nothing visible changes: camera rays, shadows and direct light see the modelled gaps. With D = 0 every new branch is
+skipped before any ray, and images are bit for bit those without the item.
+
+`tests/render/subsurface_bridge_gaps.pov` (seven bricks 8 mm wide, 0.2 mm joints, a 0.9 white at translucency 0.5,
+`domain_cells 4000`, 160x100) against the same bricks overlapping 0.1 mm, mean absolute difference per channel: gapped
+0.058, bridged at 0.25 mm 0.012; with a buried volume light in one brick, 0.074 and 0.030. The body's area falls from
+2915 mm² (joint walls included) to 1823, against 1944 for the overlapping bricks, which are each 0.3 mm larger.
+`bridge_gaps on` resolves to the longest diffusion length of the body's materials, 11.6 mm for that white, which would
+also join studs and limbs.
+
+Cost: one short ray per map point at each level read for the area and per point taken into a cell, one per shading point
+on the map, and a few at the end of each run and failed probe, all bounded by D. The fewer points (no joint walls) can
+land the body one map level finer at the same `domain_cells`, as on `distribution/scenes/subsurface/bridge-gaps.pov`.
+
 ## Adaptive surface bounce nodes
 
 A passive surface `light { bounce }` stores, per order, the light arriving at nodes on its surface, not the light
