@@ -182,6 +182,30 @@ int main()
         const Ledger white = system.Solve(Q.data(), 1e-10, 20000, split, []() {});
         Check("white occluder takes nothing", white.occluded + 1.0, 1.0, 1e-15);
         Check("white occluder ledger", white.absorbed + white.leaked, white.source, 1e-8);
+        // the same plane as a wall thinner than a voxel, between medium voxels: blocked faces at albedo 0.5 take light,
+        // and none of it crosses to the far side
+        std::vector<std::uint8_t> blocked(count, 0);
+        std::vector<float> wall(count, 0.5f);
+        for (std::size_t v = 0; v < count; v++)
+            if (D[v] == 0.0f)
+            {
+                D[v] = float(D0);
+                albedo[v] = 0.0f;
+                blocked[v - 1] |= 1u; // the face between x = n/2 + 2 and n/2 + 3
+            }
+        system.Prepare(size, h, D.data(), sigma.data(), albedo.data(), split, blocked.data(), wall.data());
+        const Ledger walled = system.Solve(Q.data(), 1e-10, 20000, split, []() {});
+        Check("walled ledger", walled.absorbed + walled.leaked + walled.occluded, walled.source, 1e-8);
+        double beyond = 0.0;
+        for (int k = 0; k < n; k++)
+            for (int j = 0; j < n; j++)
+                for (int i = n / 2 + 3; i < n; i++)
+                    beyond += std::fabs(system.Phi()[(std::size_t(k) * n + j) * n + i]);
+        if (!(walled.occluded > 0.0) || (beyond != 0.0))
+        {
+            std::fprintf(stderr, "scattering_medium: light crossed a blocked face (%g beyond it), or the wall took none\n", beyond);
+            failures++;
+        }
     }
 
     // one medium voxel walled in white on five faces: through an outside sixth face it leaks, through a black

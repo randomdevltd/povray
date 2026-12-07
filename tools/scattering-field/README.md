@@ -141,13 +141,16 @@ is made opaque. Voxel centres are linked to their face neighbours unless the seg
 and medium no chain of links joins to where crossing light is placed (counted only where the place lies on its voxel
 centre's side of every occluder: a wall thinner than a voxel splits it, and the links follow centres) or to the
 domain's edge (open air) is closed off, so a shell thinner than a voxel no longer leaks the averaged medium into
-its inside. A closed-off voxel takes its own occluder's albedo, else its neighbours'.
+its inside. A closed-off voxel takes its own occluder's albedo, else its neighbours'. Where both sides of a wall
+thinner than a voxel are reached (the snowman's core is a 2.9 mm plate through the body, with lit air on both sides
+at 8 mm voxels), the face between two medium voxels whose centres it separates is walled in the solve: no light
+crosses it, and each side meets it as an occluder face of that wall's albedo.
 
 Approximations kept: the crossing share leaves the member diffusely (the splat's isotropic lines, weighted by their
 crossing, give a cosine exit distribution), not along each light's own direction; light meeting an occluder first takes
 that occluder's albedo where it lands (its face absorbs the rest); members that touch are followed as one body; the
-onward line is clipped to the grid's box, not to a concave domain's shape; and a thin occluder between two reached
-regions still conducts in the solve (blocked links are not carried into it).
+onward line is clipped to the grid's box, not to a concave domain's shape; and the light handed back at a face is
+interpolated between voxel centres, so a face within a voxel of a walled face reads a little of the other side.
 
 ## The light handed back
 

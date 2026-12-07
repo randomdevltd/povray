@@ -636,7 +636,8 @@ struct Builder final
     /// The field's grid in a prepared set, or one an earlier set built with the same members and lights.
     std::shared_ptr<ScatteringFieldGrid> Build(ScatteringFieldSettings& field, std::size_t fieldIndex, PreparedSetId set,
                                                std::vector<std::pair<std::vector<const void*>, std::shared_ptr<ScatteringFieldGrid>>>& built);
-    scattering::Ledger Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system);
+    scattering::Ledger Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system,
+                             const std::uint8_t* blocked = nullptr, const float* wall = nullptr);
 };
 
 static std::string Label(const ScatteringFieldSettings& field)
@@ -1226,6 +1227,8 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     tracers.clear();
     std::size_t closedOff = 0;
     double floodBytes = 0.0;
+    std::vector<std::uint8_t> links; // bit a: a medium voxel's centre is linked to its neighbour's along +axis a
+    int commonWall = -1;             // the occluder material most voxels saw
     if (lit && (grid->occluders > 0))
     {
         // the segments need only the occluders
@@ -1236,7 +1239,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         Bins wallBins;
         wallBins.Build(walls, boxLo, boxHi);
         std::vector<std::unique_ptr<Tracer>> wallTracers(threads);
-        std::vector<std::uint8_t> links(count, 0); // bit a: linked to the neighbour one voxel along +axis a
+        links.assign(count, 0);
         For(std::size_t(ny) * nz, [&](std::size_t row, std::size_t worker)
         {
             if (!wallTracers[worker])
@@ -1328,6 +1331,8 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
             if (occluderOf[v] >= 0)
                 seen[occluderOf[v]]++;
         const std::size_t common = std::size_t(std::max_element(seen.begin(), seen.end()) - seen.begin());
+        if (seen[common] > 0)
+            commonWall = int(common);
         if (!queue.empty() && (seen[common] > 0))
         {
             const std::vector<std::int16_t> observed(occluderOf);
@@ -1360,6 +1365,32 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                     closedOff++;
                 }
         }
+    }
+
+    // A wall thinner than a voxel between two reached medium voxels (a thin core both sides of which are lit) is kept in
+    // the solve: their shared face is blocked, and each side meets it as that wall's occluder face.
+    std::vector<std::uint8_t> blocked;
+    std::size_t blockedFaces = 0;
+    if (!links.empty())
+    {
+        blocked.assign(count, 0);
+        const std::size_t strides[3] = { 1, std::size_t(nx), std::size_t(nx) * ny };
+        for (std::size_t v = 0; v < count; v++)
+        {
+            if (grid->kind[v] != ScatteringVoxel::Medium)
+                continue;
+            const int at[3] = { int(v % nx), int((v / nx) % ny), int(v / (std::size_t(nx) * ny)) };
+            for (int a = 0; a < 3; a++)
+                if ((at[a] + 1 < grid->size[a]) && (grid->kind[v + strides[a]] == ScatteringVoxel::Medium) && !(links[v] & (1u << a)))
+                {
+                    blocked[v] |= std::uint8_t(1u << a);
+                    blockedFaces++;
+                }
+        }
+        if (blockedFaces == 0)
+            blocked.clear();
+        links.clear();
+        links.shrink_to_fit();
     }
 
     // each member material's mean member chord over the voxels it rules, for voxels that measured none
@@ -1573,12 +1604,12 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                                                                     (lit ? kChannels * sizeof(float) : 0)) +
                            double(bins.first.capacity() + bins.items.capacity()) * sizeof(std::uint32_t);
     // the closed-off flood ran before the raw copy was taken
-    grid->buildPeakBytes = std::max(grid->buildPeakBytes, grid->buildPeakBytes - (raw.empty() ? 0.0 : double(count) * sizeof(ChordSums)) + floodBytes);
+    grid->buildPeakBytes = std::max(grid->buildPeakBytes, grid->buildPeakBytes - (raw.empty() ? 0.0 : double(count) * sizeof(ChordSums)) + floodBytes) + double(blocked.capacity()) * (1.0 + kChannels * sizeof(float));
     char line[512];
-    std::snprintf(line, sizeof(line), "Scattering field %s: %dx%dx%d voxels of %.3g mm, %lu medium, %lu opaque (%lu closed off by occluders); %lu members "
+    std::snprintf(line, sizeof(line), "Scattering field %s: %dx%dx%d voxels of %.3g mm, %lu medium, %lu opaque (%lu closed off by occluders), %lu faces walled; %lu members "
                   "(%lu materials), %lu occluders, %lu sources; %.1f MiB (%.1f MiB while built)",
                   field.name.empty() ? field.where.c_str() : ("\"" + field.name + "\"").c_str(), nx, ny, nz, grid->stepMM,
-                  (unsigned long)grid->mediumVoxels, (unsigned long)grid->opaqueVoxels, (unsigned long)closedOff, (unsigned long)grid->members,
+                  (unsigned long)grid->mediumVoxels, (unsigned long)grid->opaqueVoxels, (unsigned long)closedOff, (unsigned long)blockedFaces, (unsigned long)grid->members,
                   (unsigned long)materials.size(), (unsigned long)grid->occluders, (unsigned long)grid->sources,
                   grid->Bytes() / 1048576.0, grid->buildPeakBytes / 1048576.0);
     Note(line);
@@ -1722,8 +1753,21 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                             Q[at] += share;
                     }
             }
+            std::vector<float> wall;
+            if (!blocked.empty())
+            {
+                // the side's own occluder, else the field's most common
+                wall.assign(count, 0.0f);
+                for (std::size_t v = 0; v < count; v++)
+                    if (blocked[v] || (grid->kind[v] == ScatteringVoxel::Medium))
+                    {
+                        const int o = (occluderOf[v] >= 0) ? int(occluderOf[v]) : commonWall;
+                        wall[v] = (o >= 0) ? float(materials[o].reflectance[c]) : 0.0f;
+                    }
+            }
             const auto start = std::chrono::steady_clock::now();
-            const scattering::Ledger ledger = Solve(*grid, c, Q.data(), system);
+            const scattering::Ledger ledger = Solve(*grid, c, Q.data(), system, blocked.empty() ? nullptr : blocked.data(),
+                                                    wall.empty() ? nullptr : wall.data());
             solveBytes = std::max(solveBytes, double(system.Bytes() + Q.capacity() * sizeof(double)));
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             grid->phi[c].resize(count);
@@ -1829,7 +1873,8 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     return grid;
 }
 
-scattering::Ledger Builder::Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system)
+scattering::Ledger Builder::Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system,
+                                  const std::uint8_t* blocked, const float* wall)
 {
     const std::size_t count = grid.Count();
     // the system reads a voxel's kind from the sign of D: medium above 0, an occluder at 0, outside below
@@ -1843,7 +1888,8 @@ scattering::Ledger Builder::Solve(const ScatteringFieldGrid& grid, int channel, 
         ParallelFor(blocks, threads, [&](std::size_t b, std::size_t) { body(b * items / blocks, (b + 1) * items / blocks); },
                     []() {});
     };
-    system.Prepare(grid.size, grid.stepMM, D.data(), grid.sigmaA[channel].data(), grid.sigmaA[channel].data(), forRange);
+    system.Prepare(grid.size, grid.stepMM, D.data(), grid.sigmaA[channel].data(), grid.sigmaA[channel].data(), forRange, blocked,
+                   wall);
     return system.Solve(Q, kSolveTolerance, kSolveIterations, forRange, [&]() { Stop(); if (cooperate) cooperate(); });
 }
 
