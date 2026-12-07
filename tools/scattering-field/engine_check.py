@@ -497,7 +497,7 @@ def slab_check(povray, work, pigment, translucency):
     for field, view, pair in ((0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1)):
             name = "slab-f%d-v%d-p%d" % (field, view, pair)
             for old in ("field-0.json", "field-0.bin", "field-0.ledger.json", "field-0.src", "field-0.phi", "field-0.q",
-                        "field-0.probe", "field-0.exit"):
+                        "field-0.probe", "field-0.exit", "field-0.walls"):
                 if os.path.exists(os.path.join(work, old)):
                     os.remove(os.path.join(work, old))
             log = subprocess.run(povray + ["+I" + pov, "+O" + name + ".png", "+W48", "+H48", "+PR", "-A", "-D", "-P", "+FN16",

@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace pov
@@ -213,10 +214,11 @@ public:
     /// Fills the system's conductances. D and sigmaA in mm and 1/mm, albedo the opaque voxels' (others ignored).
     /// `blocked` (optional), bit a of a voxel: its face to the next voxel along +axis a is a wall thinner than a voxel
     /// (an occluder lies between the two centres): no light crosses it, and each side meets it as an occluder face of
-    /// albedo `wall` (that side voxel's).
+    /// albedo `wall(lower, a, fromLower)`, the albedo of the wall's face toward that side (black when `wall` is null).
+    using WallAlbedo = std::function<double(std::size_t lower, int axis, bool fromLower)>;
     template<typename For>
     void Prepare(const int size[3], double h, const float* D, const float* sigmaA, const float* albedo, const For& forRange,
-                 const std::uint8_t* blocked = nullptr, const float* wall = nullptr)
+                 const std::uint8_t* blocked = nullptr, const WallAlbedo* wall = nullptr)
     {
         for (int a = 0; a < 3; a++)
             n[a] = size[a];
@@ -257,7 +259,7 @@ public:
                         const std::size_t w = (side > 0) ? v + stride[a] : v - stride[a];
                         const double e = D[w];
                         if ((e > 0.0) && (blocked != nullptr) && ((blocked[(side > 0) ? v : w] >> a) & 1u))
-                            occ += RobinFace(d, h, RobinConstant((wall != nullptr) ? double(wall[v]) : 0.0)) / h;
+                            occ += RobinFace(d, h, RobinConstant((wall != nullptr) ? (*wall)((side > 0) ? v : w, a, side > 0) : 0.0)) / h;
                         else if (e > 0.0)
                         {
                             const double g = 2.0 * d * e / (d + e) / h2;

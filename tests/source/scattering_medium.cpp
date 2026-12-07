@@ -182,29 +182,56 @@ int main()
         const Ledger white = system.Solve(Q.data(), 1e-10, 20000, split, []() {});
         Check("white occluder takes nothing", white.occluded + 1.0, 1.0, 1e-15);
         Check("white occluder ledger", white.absorbed + white.leaked, white.source, 1e-8);
-        // the same plane as a wall thinner than a voxel, between medium voxels: blocked faces at albedo 0.5 take light,
-        // and none of it crosses to the far side
+        // the same plane as a wall thinner than a voxel, between medium voxels (the face between x = n/2 + 2 and
+        // n/2 + 3): no light crosses it from either side, and each side meets it at its own face's albedo
         std::vector<std::uint8_t> blocked(count, 0);
-        std::vector<float> wall(count, 0.5f);
         for (std::size_t v = 0; v < count; v++)
             if (D[v] == 0.0f)
             {
                 D[v] = float(D0);
                 albedo[v] = 0.0f;
-                blocked[v - 1] |= 1u; // the face between x = n/2 + 2 and n/2 + 3
+                blocked[v - 1] |= 1u;
             }
-        system.Prepare(size, h, D.data(), sigma.data(), albedo.data(), split, blocked.data(), wall.data());
-        const Ledger walled = system.Solve(Q.data(), 1e-10, 20000, split, []() {});
-        Check("walled ledger", walled.absorbed + walled.leaked + walled.occluded, walled.source, 1e-8);
-        double beyond = 0.0;
-        for (int k = 0; k < n; k++)
-            for (int j = 0; j < n; j++)
-                for (int i = n / 2 + 3; i < n; i++)
-                    beyond += std::fabs(system.Phi()[(std::size_t(k) * n + j) * n + i]);
-        if (!(walled.occluded > 0.0) || (beyond != 0.0))
+        const int plane = n / 2 + 3;
+        const auto sideSum = [&](bool upper)
         {
-            std::fprintf(stderr, "scattering_medium: light crossed a blocked face (%g beyond it), or the wall took none\n", beyond);
-            failures++;
+            double sum = 0.0;
+            for (int k = 0; k < n; k++)
+                for (int j = 0; j < n; j++)
+                    for (int i = upper ? plane : 0; i < (upper ? n : plane); i++)
+                        sum += std::fabs(system.Phi()[(std::size_t(k) * n + j) * n + i]);
+            return sum;
+        };
+        std::vector<double> mirrored(count, 0.0);
+        mirrored[centre + 6] = 1.0 / (h * h * h); // x = n/2 + 6, on the upper side
+        struct Case { const char* what; double lower, upper; const std::vector<double>* source; bool upperLit, takes; };
+        const Case cases[] = {
+            { "white toward the lit lower side", 1.0, 0.0, &Q, false, false },
+            { "black toward the lit lower side", 0.0, 1.0, &Q, false, true },
+            { "black toward the lit upper side", 1.0, 0.0, &mirrored, true, true },
+            { "white toward the lit upper side", 0.0, 1.0, &mirrored, true, false },
+        };
+        for (const Case& t : cases)
+        {
+            const DiffusionSystem::WallAlbedo wall = [&](std::size_t lower, int axis, bool fromLower)
+            {
+                if ((axis != 0) || !(blocked[lower] & 1u))
+                {
+                    std::fprintf(stderr, "scattering_medium: a wall asked for a face that is not walled\n");
+                    failures++;
+                }
+                return fromLower ? t.lower : t.upper;
+            };
+            system.Prepare(size, h, D.data(), sigma.data(), albedo.data(), split, blocked.data(), &wall);
+            const Ledger walled = system.Solve(t.source->data(), 1e-10, 20000, split, []() {});
+            Check(t.what, walled.absorbed + walled.leaked + walled.occluded, walled.source, 1e-8);
+            const double dark = sideSum(!t.upperLit), lit = sideSum(t.upperLit);
+            if ((dark != 0.0) || !(lit > 0.0) || ((walled.occluded > 0.0) != t.takes))
+            {
+                std::fprintf(stderr, "scattering_medium: %s: %g beyond the wall, %g on the lit side, %g into the wall\n", t.what, dark,
+                             lit, walled.occluded);
+                failures++;
+            }
         }
     }
 

@@ -637,7 +637,7 @@ struct Builder final
     std::shared_ptr<ScatteringFieldGrid> Build(ScatteringFieldSettings& field, std::size_t fieldIndex, PreparedSetId set,
                                                std::vector<std::pair<std::vector<const void*>, std::shared_ptr<ScatteringFieldGrid>>>& built);
     scattering::Ledger Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system,
-                             const std::uint8_t* blocked = nullptr, const float* wall = nullptr);
+                             const std::uint8_t* blocked = nullptr, const scattering::DiffusionSystem::WallAlbedo* wall = nullptr);
 };
 
 static std::string Label(const ScatteringFieldSettings& field)
@@ -1229,6 +1229,14 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     double floodBytes = 0.0;
     std::vector<std::uint8_t> links; // bit a: a medium voxel's centre is linked to its neighbour's along +axis a
     int commonWall = -1;             // the occluder material most voxels saw
+    // an unlinked pair's wall: the occluder material met first from each end of the segment between their centres
+    struct FaceWall final
+    {
+        std::uint32_t lower;
+        std::uint8_t axis;
+        std::int16_t fromLower, fromUpper;
+    };
+    std::vector<std::vector<FaceWall>> rowWalls;
     if (lit && (grid->occluders > 0))
     {
         // the segments need only the occluders
@@ -1240,6 +1248,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         wallBins.Build(walls, boxLo, boxHi);
         std::vector<std::unique_ptr<Tracer>> wallTracers(threads);
         links.assign(count, 0);
+        rowWalls.assign(std::size_t(ny) * nz, std::vector<FaceWall>());
         For(std::size_t(ny) * nz, [&](std::size_t row, std::size_t worker)
         {
             if (!wallTracers[worker])
@@ -1262,11 +1271,18 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                     Vector3d d(0.0, 0.0, 0.0);
                     d[a] = 1.0;
                     tracer.Trace(centreOf(i, j, k), d, 0.0, step, sliver);
-                    bool open = true;
+                    std::int16_t first = -1, last = -1;
                     for (const Run& run : tracer.runs)
-                        open = open && (run.state != State::Opaque);
-                    if (open)
+                        if (run.state == State::Opaque)
+                        {
+                            if (first < 0)
+                                first = std::int16_t(run.material);
+                            last = std::int16_t(run.material);
+                        }
+                    if (first < 0)
                         links[v] |= std::uint8_t(1u << a);
+                    else
+                        rowWalls[row].push_back(FaceWall{ std::uint32_t(v), std::uint8_t(a), first, last });
                 }
             }
         });
@@ -1370,6 +1386,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     // A wall thinner than a voxel between two reached medium voxels (a thin core both sides of which are lit) is kept in
     // the solve: their shared face is blocked, and each side meets it as that wall's occluder face.
     std::vector<std::uint8_t> blocked;
+    std::vector<FaceWall> faceWalls; // the blocked faces' walls, ordered by (lower voxel, axis)
     std::size_t blockedFaces = 0;
     if (!links.empty())
     {
@@ -1388,9 +1405,19 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                 }
         }
         if (blockedFaces == 0)
+        {
             blocked.clear();
+            blocked.shrink_to_fit();
+        }
+        else
+            for (const std::vector<FaceWall>& row : rowWalls)
+                for (const FaceWall& f : row)
+                    if ((blocked[f.lower] >> f.axis) & 1u)
+                        faceWalls.push_back(f);
         links.clear();
         links.shrink_to_fit();
+        rowWalls.clear();
+        rowWalls.shrink_to_fit();
     }
 
     // each member material's mean member chord over the voxels it rules, for voxels that measured none
@@ -1604,7 +1631,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                                                                     (lit ? kChannels * sizeof(float) : 0)) +
                            double(bins.first.capacity() + bins.items.capacity()) * sizeof(std::uint32_t);
     // the closed-off flood ran before the raw copy was taken
-    grid->buildPeakBytes = std::max(grid->buildPeakBytes, grid->buildPeakBytes - (raw.empty() ? 0.0 : double(count) * sizeof(ChordSums)) + floodBytes) + double(blocked.capacity()) * (1.0 + kChannels * sizeof(float));
+    grid->buildPeakBytes = std::max(grid->buildPeakBytes, grid->buildPeakBytes - (raw.empty() ? 0.0 : double(count) * sizeof(ChordSums)) + floodBytes) + double(blocked.capacity()) + double(faceWalls.capacity()) * sizeof(FaceWall);
     char line[512];
     std::snprintf(line, sizeof(line), "Scattering field %s: %dx%dx%d voxels of %.3g mm, %lu medium, %lu opaque (%lu closed off by occluders), %lu faces walled; %lu members "
                   "(%lu materials), %lu occluders, %lu sources; %.1f MiB (%.1f MiB while built)",
@@ -1668,6 +1695,14 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                 std::fwrite(grid->sigmaA[c].data(), sizeof(float), count, f);
             std::fclose(f);
         }
+        // walled faces: per voxel, bit a blocks its face toward +axis a (written only when some face is walled)
+        std::remove((base + ".walls").c_str());
+        if (!blocked.empty())
+            if (FILE* f = std::fopen((base + ".walls").c_str(), "wb"))
+            {
+                std::fwrite(blocked.data(), 1, count, f);
+                std::fclose(f);
+            }
     }
     // sources: the light entering members' faces from air that crosses their walls, 2 (sum of w E) / (samples h) per
     // volume as faces are 2 (sum of w) / (samples h); why: tools/scattering-field/README.md#sources
@@ -1701,6 +1736,16 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     };
     std::vector<double> Q;
     const auto medium = [&](std::uint32_t v) { return (v < count) && (grid->kind[v] == ScatteringVoxel::Medium); };
+    // where a share is placed: the voxel where it meets the face if that is medium and its centre lies on the share's side
+    // of every occluder, else the one where it left the member on the same terms, else nowhere (not carried)
+    const auto destination = [&](const Moved& m) -> std::size_t
+    {
+        if (medium(m.to) && (m.reaches & 1u))
+            return m.to;
+        if (medium(m.alt) && (m.reaches & 2u))
+            return m.alt;
+        return count;
+    };
     for (int c = 0; c < kChannels; c++)
     {
         double in = 0.0, carried = 0.0;
@@ -1711,7 +1756,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
             for (const Moved& m : list)
             {
                 const double share = double(m.light[c]) * perVolume * crossing(m.from, c) * firstReflected(m, c);
-                if ((share > 0.0) && (medium(m.to) || medium(m.alt)))
+                if ((share > 0.0) && (destination(m) < count))
                     carried += share;
             }
         grid->entering[c] = in * voxelVolume;
@@ -1748,26 +1793,25 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                     for (const Moved& m : list)
                     {
                         const double share = double(m.light[c]) * perVolume * crossing(m.from, c) * firstReflected(m, c);
-                        const std::size_t at = medium(m.to) ? m.to : (medium(m.alt) ? m.alt : count);
+                        const std::size_t at = destination(m);
                         if ((share > 0.0) && (at < count))
                             Q[at] += share;
                     }
             }
-            std::vector<float> wall;
-            if (!blocked.empty())
+            // a walled face's albedo toward each side: the wall's material met from that side's centre
+            const scattering::DiffusionSystem::WallAlbedo wall = [&](std::size_t lower, int axis, bool fromLower)
             {
-                // the side's own occluder, else the field's most common
-                wall.assign(count, 0.0f);
-                for (std::size_t v = 0; v < count; v++)
-                    if (blocked[v] || (grid->kind[v] == ScatteringVoxel::Medium))
-                    {
-                        const int o = (occluderOf[v] >= 0) ? int(occluderOf[v]) : commonWall;
-                        wall[v] = (o >= 0) ? float(materials[o].reflectance[c]) : 0.0f;
-                    }
-            }
+                const auto at = std::lower_bound(faceWalls.begin(), faceWalls.end(), std::make_pair(lower, axis),
+                                                 [](const FaceWall& f, const std::pair<std::size_t, int>& key)
+                                                 { return (f.lower < key.first) || ((f.lower == key.first) && (f.axis < key.second)); });
+                int o = commonWall;
+                if ((at != faceWalls.end()) && (at->lower == lower) && (at->axis == axis))
+                    o = fromLower ? at->fromLower : at->fromUpper;
+                return (o >= 0) ? materials[o].reflectance[c] : 0.0;
+            };
             const auto start = std::chrono::steady_clock::now();
             const scattering::Ledger ledger = Solve(*grid, c, Q.data(), system, blocked.empty() ? nullptr : blocked.data(),
-                                                    wall.empty() ? nullptr : wall.data());
+                                                    blocked.empty() ? nullptr : &wall);
             solveBytes = std::max(solveBytes, double(system.Bytes() + Q.capacity() * sizeof(double)));
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             grid->phi[c].resize(count);
@@ -1874,7 +1918,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
 }
 
 scattering::Ledger Builder::Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system,
-                                  const std::uint8_t* blocked, const float* wall)
+                                  const std::uint8_t* blocked, const scattering::DiffusionSystem::WallAlbedo* wall)
 {
     const std::size_t count = grid.Count();
     // the system reads a voxel's kind from the sign of D: medium above 0, an occluder at 0, outside below
