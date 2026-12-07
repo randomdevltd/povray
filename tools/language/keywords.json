@@ -2045,6 +2045,11 @@
   "category": "other"
  },
  {
+  "word": "scattering_field",
+  "token": "SCATTERING_FIELD_TOKEN",
+  "category": "other"
+ },
+ {
   "word": "screen",
   "token": "SCREEN_TOKEN",
   "category": "other"

@@ -995,6 +995,7 @@ class Parser final
         void Remove_Subsurface_Without_Inside(ObjectPtr Object);
 
         void Parse_Global_Settings();
+        void Parse_Scattering_Field(ObjectPtr object);
         void Global_Setting_Warn();
 
         void Set_CSG_Children_Flag(ObjectPtr, unsigned int, unsigned int, unsigned int);

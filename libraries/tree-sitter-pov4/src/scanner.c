@@ -96,7 +96,7 @@ bool tree_sitter_pov4_external_scanner_scan(void *payload, TSLexer *lexer, const
         return strcmp(word, "tagged") || (lexer->lookahead == '{');
     }
     if (valid[KEYWORD] && (!strcmp(word, "output") || !strcmp(word, "light") || !strcmp(word, "bounce") ||
-                           !strcmp(word, "attenuation")))
+                           !strcmp(word, "attenuation") || !strcmp(word, "domain")))
     {
         // These contextual words are block names only when a block follows.
         lexer->mark_end(lexer);

@@ -416,6 +416,9 @@
     <ClInclude Include="..\..\source\core\lighting\lightgroup.h">
       <Filter>Core Headers\Lighting</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\source\core\lighting\scatteringfield.h">
+      <Filter>Core Headers\Lighting</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\source\core\scene\object.h">
       <Filter>Core Headers\Scene</Filter>
     </ClInclude>

@@ -1030,6 +1030,11 @@
    "code": "Filter_Tags=TAG_FILTER",
    "from": "doc/html/r3_2.html"
   },
+  "Max_Cache_Memory": {
+   "rank": 1040,
+   "code": "povray +Iscene.pov Max_Cache_Memory=2048",
+   "from": "doc/html/r3_2.html"
+  },
   "Photon_Memory": {
    "rank": 1016,
    "code": "Photon_Memory=GB",
@@ -1532,10 +1537,20 @@
    "code": "finish { ambient 0 diffuse 0 }",
    "from": "tests/pov4/interior_all_options.pov4:10"
   },
+  "diffusion": {
+   "rank": 1036,
+   "code": "[model diffusion | ordinates | auto]",
+   "from": "doc/html/r3_6.html"
+  },
   "direction": {
    "rank": 11,
    "code": "direction {",
    "from": "doc/html/r3_4.html"
+  },
+  "directions": {
+   "rank": 1028,
+   "code": "[orders INT] [directions 26]",
+   "from": "doc/html/r3_6.html"
   },
   "disc": {
    "code": "disc { <0, 1, 0>, -z, 0.8 }",
@@ -1555,6 +1570,11 @@
    "rank": 1013,
    "code": "distance 1000",
    "from": "doc/html/r3_7.html"
+  },
+  "domain": {
+   "rank": 17,
+   "code": "domain { OBJECT }",
+   "from": "doc/html/r3_6.html"
   },
   "domain_cells": {
    "rank": 1017,
@@ -2126,6 +2146,11 @@
    "code": "media_interaction on",
    "from": "tests/pov4/interior_all_options.pov4:19"
   },
+  "members": {
+   "rank": 35,
+   "code": "[members tagged { TAG_EXPRESSION }]",
+   "from": "doc/html/r3_6.html"
+  },
   "memory": {
    "rank": 82,
    "code": "global_settings { mm_per_unit 10 subsurface { samples 8, 2 method 2 memory 256 } }",
@@ -2187,6 +2212,11 @@
    "rank": 69,
    "code": "global_settings { assumed_gamma 1 atmospheric_ior 1 mm_per_unit 100 }",
    "from": "tests/pov4/refraction_off.pov4:1"
+  },
+  "model": {
+   "rank": 1036,
+   "code": "[model diffusion | ordinates | auto]",
+   "from": "doc/html/r3_6.html"
   },
   "mortar": {
    "rank": 1029,
@@ -2320,6 +2350,16 @@
    "rank": 1015,
    "code": "ends flat, open",
    "from": "doc/html/r3_9.html"
+  },
+  "orders": {
+   "rank": 1028,
+   "code": "[orders INT] [directions 26]",
+   "from": "doc/html/r3_6.html"
+  },
+  "ordinates": {
+   "rank": 1036,
+   "code": "[model diffusion | ordinates | auto]",
+   "from": "doc/html/r3_6.html"
   },
   "orient": {
    "rank": 1026,
@@ -2604,6 +2644,11 @@
   "repeat": {
    "rank": 19,
    "code": "warp { repeat 2*x }",
+   "from": "doc/html/r3_6.html"
+  },
+  "resolution": {
+   "rank": 1030,
+   "code": "[resolution FLOAT | cells INT]",
    "from": "doc/html/r3_6.html"
   },
   "return": {

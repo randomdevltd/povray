@@ -663,6 +663,7 @@ ObjectPtr Copy_Object (ObjectPtr Old)
     New->inheritTags = Old->inheritTags;
     New->litByTags = Old->litByTags;
     New->subsurfaceDomainCells = Old->subsurfaceDomainCells;
+    New->scatteringFieldMember = Old->scatteringFieldMember;
     New->photonTargetGroup = Old->photonTargetGroup;
     New->surfaceLight = Old->surfaceLight ? std::make_shared<MediaLight>(*Old->surfaceLight) : nullptr;
 

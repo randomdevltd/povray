@@ -528,6 +528,7 @@
     <ClInclude Include="..\..\source\core\lighting\lightsource.h" />
     <ClInclude Include="..\..\source\core\lighting\photons.h" />
     <ClInclude Include="..\..\source\core\lighting\photons_fwd.h" />
+    <ClInclude Include="..\..\source\core\lighting\scatteringfield.h" />
     <ClInclude Include="..\..\source\core\lighting\radiosity.h" />
     <ClInclude Include="..\..\source\core\lighting\subsurface.h" />
     <ClInclude Include="..\..\source\core\material\blendmap.h" />

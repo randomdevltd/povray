@@ -1442,6 +1442,20 @@ SUBSURFACE_ITEMS:
     <li>For each part that needs a different <code>ior</code> (e.g. eyelashes or teeth) add an individual interior statement.</li>
   </ul>
 </ol>
+<p><strong>Scattering fields.</strong> A pile of small translucent pieces (bricks, a leaf canopy, grass) passes light from piece to piece through the air between them, which subsurface light transport, working inside one body at a time, does not carry. A <code>scattering_field</code> block at scene level declares such a group:</p>
+<pre>
+  scattering_field {
+    ["NAME"]
+    domain { OBJECT }
+    [members tagged { TAG_EXPRESSION }]
+    [model diffusion | ordinates | auto]
+    [resolution FLOAT | cells INT]
+    [samples INT] [reach_scale FLOAT]
+    [orders INT] [directions 26]
+    [tags { ... }]
+    }
+</pre>
+<p><code>domain</code> is a finite solid; the members inside it are carried as one body. <code>members</code> narrows them to the objects a tag expression selects, all subsurface objects in the domain otherwise. <code>model diffusion</code> suits solid pieces, <code>ordinates</code> thin sheets such as leaves, and <code>auto</code>, the default, chooses from the members. <code>resolution</code> is the edge of the field's voxels in millimetres (with <code>mm_per_unit</code>) and <code>cells</code> a voxel budget for the domain, 1000000 by default; a field takes one of the two. <code>samples</code> (16) sets the rays per voxel that measure the members, <code>reach_scale</code> (1) stretches how far light travels as an artistic lever, and <code>orders</code> (4, from 2 to 64) and <code>directions</code> (26) belong to <code>ordinates</code> only. Two domains may nest or stay apart, but not overlap in part. An object takes itself, and a CSG its members, out of every field with <code>scattering_field { member off }</code>. A field with <code>tags</code> is removed by <code>Filter_Tags</code> as other tagged items are. The block is parsed and checked; this build does not yet carry light through it, and says so with a warning. All its items except <code>samples</code>, <code>cells</code> and <code>tags</code> are matched by their text and stay free as identifiers.</p>
 
 </div>
 <a name="r3_6_1_3_4"></a>

@@ -32,6 +32,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -61,8 +62,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:1104 Parse_Bicubic_Patch",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:1106 Parse_Bicubic_Patch",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "box": {
@@ -93,6 +94,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -118,7 +120,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "cone": {
@@ -150,6 +152,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -175,8 +178,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:3117 Parse_Cone",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:3119 Parse_Cone",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "cubic": {
@@ -207,6 +210,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -232,7 +236,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "cylinder": {
@@ -264,6 +268,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -289,8 +294,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:3150 Parse_Cylinder",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:3152 Parse_Cylinder",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "disc": {
@@ -321,6 +326,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -346,7 +352,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "height_field": {
@@ -393,6 +399,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "smooth",
     "split_union",
     "str",
@@ -428,9 +435,9 @@
     ]
    },
    "sources": [
-    "parser.cpp:3554 Parse_HField",
+    "parser.cpp:3556 Parse_HField",
     "parser_materials.cpp:218 Parse_Image",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "isosurface_mesh": {
@@ -472,6 +479,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -498,8 +506,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:3750 Parse_Isosurface_Body",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:3752 Parse_Isosurface_Body",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "lemon": {
@@ -531,6 +539,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -556,8 +565,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:4316 Parse_Lemon",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:4318 Parse_Lemon",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "mesh": {
@@ -589,6 +598,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "smooth_triangle",
     "split_union",
     "sturm",
@@ -616,8 +626,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:4972 Parse_Mesh1",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:4974 Parse_Mesh1",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "ovus": {
@@ -651,6 +661,7 @@
     "radius",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -676,8 +687,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:6045 Parse_Ovus",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:6047 Parse_Ovus",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "parametric": {
@@ -712,6 +723,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -740,8 +752,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:6198 Parse_Parametric",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:6200 Parse_Parametric",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "plane": {
@@ -772,6 +784,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -797,7 +810,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "poly": {
@@ -828,6 +841,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -853,7 +867,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "polygon": {
@@ -884,6 +898,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -909,7 +924,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "polynomial": {
@@ -940,6 +955,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -965,7 +981,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "prism": {
@@ -1003,6 +1019,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1028,8 +1045,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:6544 Parse_Prism",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:6546 Parse_Prism",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "quadric": {
@@ -1060,6 +1077,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1085,7 +1103,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "quartic": {
@@ -1116,6 +1134,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1141,7 +1160,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "smooth_triangle": {
@@ -1172,6 +1191,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1198,9 +1218,9 @@
     ]
    },
    "sources": [
-    "parser.cpp:6848 Parse_Smooth_Triangle",
-    "parser.cpp:9570 Parse_Three_UVCoords",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:6850 Parse_Smooth_Triangle",
+    "parser.cpp:9772 Parse_Three_UVCoords",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "sor": {
@@ -1232,6 +1252,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1257,8 +1278,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:6937 Parse_Sor",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:6939 Parse_Sor",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "sphere": {
@@ -1289,6 +1310,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1314,7 +1336,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "superellipsoid": {
@@ -1345,6 +1367,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1370,7 +1393,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "text": {
@@ -1404,6 +1427,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1430,8 +1454,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7362 Parse_TrueType",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7364 Parse_TrueType",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "torus": {
@@ -1462,6 +1486,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1487,7 +1512,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "triangle": {
@@ -1518,6 +1543,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -1543,7 +1569,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "composite": {
@@ -1605,6 +1631,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "skein",
     "skein_mesh",
     "smooth_triangle",
@@ -1642,8 +1669,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7577 Parse_Object",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7579 Parse_Object",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "difference": {
@@ -1705,6 +1732,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "skein",
     "skein_mesh",
     "smooth_triangle",
@@ -1742,8 +1770,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7577 Parse_Object",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7579 Parse_Object",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "intersection": {
@@ -1805,6 +1833,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "skein",
     "skein_mesh",
     "smooth_triangle",
@@ -1842,8 +1871,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7577 Parse_Object",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7579 Parse_Object",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "light_group": {
@@ -1905,6 +1934,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "skein",
     "skein_mesh",
     "smooth_triangle",
@@ -1942,8 +1972,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7577 Parse_Object",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7579 Parse_Object",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "merge": {
@@ -2005,6 +2035,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "skein",
     "skein_mesh",
     "smooth_triangle",
@@ -2042,8 +2073,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7577 Parse_Object",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7579 Parse_Object",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "union": {
@@ -2105,6 +2136,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "skein",
     "skein_mesh",
     "smooth_triangle",
@@ -2142,8 +2174,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7577 Parse_Object",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7579 Parse_Object",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "sphere_sweep": {
@@ -2177,6 +2209,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -2203,8 +2236,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7081 Parse_Sphere_Sweep",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7083 Parse_Sphere_Sweep",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "lathe": {
@@ -2239,6 +2272,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -2264,8 +2298,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:4128 Parse_Lathe",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:4130 Parse_Lathe",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "blob": {
@@ -2298,6 +2332,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "sphere",
     "split_union",
     "strength",
@@ -2326,8 +2361,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:1231 Parse_Blob",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:1233 Parse_Blob",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "mesh2": {
@@ -2363,6 +2398,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -2392,8 +2428,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:5370 Parse_Mesh2",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:5372 Parse_Mesh2",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "julia_fractal": {
@@ -2441,6 +2477,7 @@
     "reciprocal",
     "rotate",
     "scale",
+    "scattering_field",
     "sin",
     "sinh",
     "slice",
@@ -2472,8 +2509,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:3945 Parse_Julia_Fractal",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:3947 Parse_Julia_Fractal",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "isosurface": {
@@ -2515,6 +2552,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -2541,8 +2579,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:3750 Parse_Isosurface_Body",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:3752 Parse_Isosurface_Body",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "portal": {
@@ -2585,6 +2623,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "split_union",
     "sturm",
     "subsurface",
@@ -2611,8 +2650,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:3226 Parse_Portal",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:3228 Parse_Portal",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "default": {
@@ -2634,7 +2673,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:7801 Parse_Default"
+    "parser.cpp:7803 Parse_Default"
    ]
   },
   "finish": {
@@ -3353,9 +3392,9 @@
     ]
    },
    "sources": [
-    "parser.cpp:1717 Parse_Camera",
-    "parser.cpp:2657 Parse_Camera_Mods",
-    "parser.cpp:2528 Parse_Camera_Look_At"
+    "parser.cpp:1719 Parse_Camera",
+    "parser.cpp:2659 Parse_Camera_Mods",
+    "parser.cpp:2530 Parse_Camera_Look_At"
    ]
   },
   "output": {
@@ -3366,7 +3405,7 @@
    ],
    "nested": {},
    "sources": [
-    "parser.cpp:2817 Parse_Camera_Output"
+    "parser.cpp:2819 Parse_Camera_Output"
    ]
   },
   "tags": {
@@ -3376,7 +3415,7 @@
    ],
    "nested": {},
    "sources": [
-    "parser.cpp:2914 Parse_Tags"
+    "parser.cpp:2916 Parse_Tags"
    ]
   },
   "global_settings": {
@@ -3459,7 +3498,37 @@
     ]
    },
    "sources": [
-    "parser.cpp:8192 Parse_Global_Settings"
+    "parser.cpp:8390 Parse_Global_Settings"
+   ]
+  },
+  "scattering_field": {
+   "items": [
+    "auto",
+    "cells",
+    "chr",
+    "concat",
+    "datetime",
+    "diffusion",
+    "directions",
+    "domain",
+    "member",
+    "members",
+    "model",
+    "orders",
+    "ordinates",
+    "reach_scale",
+    "resolution",
+    "samples",
+    "str",
+    "strlwr",
+    "strupr",
+    "substr",
+    "tags",
+    "vstr"
+   ],
+   "nested": {},
+   "sources": [
+    "parser.cpp:8204 Parse_Scattering_Field"
    ]
   },
   "object": {
@@ -3521,6 +3590,7 @@
     "radiosity",
     "rotate",
     "scale",
+    "scattering_field",
     "skein",
     "skein_mesh",
     "smooth_triangle",
@@ -3558,8 +3628,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:7577 Parse_Object",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:7579 Parse_Object",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "light_source": {
@@ -3609,6 +3679,7 @@
     "radius",
     "rotate",
     "scale",
+    "scattering_field",
     "shadowless",
     "split_union",
     "spotlight",
@@ -3636,8 +3707,8 @@
     ]
    },
    "sources": [
-    "parser.cpp:4551 Parse_Light_Source",
-    "parser.cpp:8821 Parse_Object_Mods"
+    "parser.cpp:4553 Parse_Light_Source",
+    "parser.cpp:9019 Parse_Object_Mods"
    ]
   },
   "image_map": {

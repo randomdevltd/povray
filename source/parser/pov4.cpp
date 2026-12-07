@@ -137,7 +137,7 @@ const char* const kChildKeywords[] = {
 };
 const char* const kSceneKeywords[] = {
     "background", "camera", "default", "fog", "global_settings", "media", "photons", "radiosity", "rainbow",
-    "sky_sphere",
+    "scattering_field", "sky_sphere",
 };
 const char* const kWrapKeywords[] = {
     "camera", "color_map", "density", "density_map", "finish", "fog", "interior", "material", "media", "normal",
@@ -146,6 +146,7 @@ const char* const kWrapKeywords[] = {
 };
 const char* const kUndeclarable[] = {
     "background", "default", "global_settings", "interior_texture", "photons", "radiosity", "refraction",
+    "scattering_field",
 };
 
 bool InList(const char* const* list, size_t n, const std::string& word)

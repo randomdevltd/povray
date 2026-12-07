@@ -72,6 +72,7 @@
 #include "core/lighting/lightgroup.h"
 #include "core/lighting/lightsource.h"
 #include "core/lighting/photons.h"
+#include "core/lighting/scatteringfield.h"
 #include "core/lighting/radiosity.h"
 #include "core/lighting/progressivephoton.h"
 #include "core/lighting/subsurface.h"
@@ -8135,6 +8136,10 @@ void Parser::Parse_Frame_Items ()
             Parse_Global_Settings();
         END_CASE
 
+        CASE (SCATTERING_FIELD_TOKEN)
+            Parse_Scattering_Field(nullptr);
+        END_CASE
+
         OTHERWISE
             UNGET
             Object = Parse_Object();
@@ -8185,6 +8190,199 @@ void Parser::Parse_Snippet(const std::string& text, const UCS2String& fileName, 
     Got_EOF = false;
     InvalidateCurrentToken();
     Parse_Frame_Items();
+}
+
+static void SetScatteringFieldMember(ObjectPtr object, bool member)
+{
+    object->scatteringFieldMember = member;
+    if (CSG *csg = dynamic_cast<CSG *>(object))
+        for (ObjectPtr child : csg->children)
+            SetScatteringFieldMember(child, member);
+}
+
+// A top-level scattering_field block, or with an object that object's own `scattering_field { member off }`.
+void Parser::Parse_Scattering_Field(ObjectPtr object)
+{
+    const std::string where = CurrentSourceLine();
+    std::unique_ptr<ScatteringFieldSettings> field(new ScatteringFieldSettings);
+    field->where = where;
+    bool hadMember = false, hadDomain = false, hadMembers = false, hadModel = false, hadResolution = false,
+         hadCells = false, hadSamples = false, hadReach = false, hadOrders = false, hadDirections = false, hadTags = false;
+    auto fieldOnly = [&](const char *item) {
+        if (object != nullptr)
+            Error("'%s' belongs to a top-level scattering_field block; an object's scattering_field block takes only "
+                  "'member on' or 'member off'.", item);
+    };
+    auto once = [&](bool& had, const char *item) {
+        if (had)
+            Error("A scattering_field block accepts only one '%s'.", item);
+        had = true;
+    };
+    auto count = [&](const char *item, DBL lo, DBL hi) {
+        const DBL value = Parse_Float();
+        if (!std::isfinite(value) || (value != std::floor(value)) || (value < lo) || (value > hi))
+            Error("Scattering field %s must be an integer from %.0f to %.0f.", item, lo, hi);
+        return value;
+    };
+
+    Parse_Begin();
+    if (object == nullptr)
+    {
+        EXPECT_ONE
+            CASE5 (STRING_LITERAL_TOKEN, CHR_TOKEN, SUBSTR_TOKEN, STR_TOKEN, VSTR_TOKEN)
+            CASE5 (CONCAT_TOKEN, STRUPR_TOKEN, STRLWR_TOKEN, DATETIME_TOKEN, STRING_ID_TOKEN)
+                UNGET
+                {
+                    char *name = Parse_C_String();
+                    field->name = name;
+                    POV_FREE(name);
+                }
+            END_CASE
+            OTHERWISE
+                UNGET
+            END_CASE
+        END_EXPECT
+    }
+    EXPECT
+        CASE (SAMPLES_TOKEN)
+            fieldOnly("samples");
+            once(hadSamples, "samples");
+            field->samples = (int)count("samples", 1, 65536);
+        END_CASE
+
+        CASE (CELLS_TOKEN)
+            fieldOnly("cells");
+            once(hadCells, "cells");
+            if (hadResolution)
+                Error("A scattering_field takes resolution or cells, not both: resolution sets the voxel edge, cells a voxel budget.");
+            field->cells = count("cells", 1, 1.0e9);
+        END_CASE
+
+        CASE (TAGS_TOKEN)
+            fieldOnly("tags");
+            once(hadTags, "tags");
+            Parse_Tags(field->tags);
+        END_CASE
+
+        OTHERWISE
+            if (CurrentTokenText() == "member")
+            {
+                if (object == nullptr)
+                    Error("'member' belongs in an object's scattering_field block, to take that object out of every field "
+                          "(member off) or keep it in (member on).");
+                once(hadMember, "member");
+                SetScatteringFieldMember(object, Allow_Float(1.0) > 0.0);
+            }
+            else if (CurrentTokenText() == "domain")
+            {
+                fieldOnly("domain");
+                once(hadDomain, "domain");
+                Parse_Begin();
+                field->domain = Parse_Object();
+                if (field->domain == nullptr)
+                    Expectation_Error("object");
+                Parse_End();
+                const ObjectPtr d = field->domain;
+                if (Test_Flag(d, INFINITE_FLAG) || !d->BBox.finite || !d->BBox.finiteInterior ||
+                    Test_Flag(d, INVERTED_FLAG) || (d->Type & PATCH_OBJECT))
+                    Error("A scattering_field domain must be a finite solid with an inside (a box, sphere, union of solids "
+                          "and the like); its inside holds the field's members.");
+            }
+            else if (CurrentTokenText() == "members")
+            {
+                fieldOnly("members");
+                once(hadMembers, "members");
+                Get_Token();
+                if (CurrentTokenText() != "tagged")
+                    Expectation_Error("tagged { ... } after members");
+                Parse_Filter_Tags(field->members, "tagged");
+            }
+            else if (CurrentTokenText() == "model")
+            {
+                fieldOnly("model");
+                once(hadModel, "model");
+                Get_Token();
+                if (CurrentTokenText() == "diffusion")
+                    field->model = ScatteringModel::Diffusion;
+                else if (CurrentTokenText() == "ordinates")
+                    field->model = ScatteringModel::Ordinates;
+                else if (CurrentTokenText() == "auto")
+                    field->model = ScatteringModel::Auto;
+                else
+                    Error("Scattering field model must be diffusion (solids such as bricks), ordinates (sheets such as "
+                          "leaves) or auto (chosen from the members).");
+            }
+            else if (CurrentTokenText() == "resolution")
+            {
+                fieldOnly("resolution");
+                once(hadResolution, "resolution");
+                if (hadCells)
+                    Error("A scattering_field takes resolution or cells, not both: resolution sets the voxel edge, cells a voxel budget.");
+                field->resolution = Parse_Float();
+                if (!std::isfinite(field->resolution) || !(field->resolution > 0.0))
+                    Error("Scattering field resolution is a voxel edge in mm and must be more than 0.");
+            }
+            else if (CurrentTokenText() == "reach_scale")
+            {
+                fieldOnly("reach_scale");
+                once(hadReach, "reach_scale");
+                field->reachScale = Parse_Float();
+                if (!std::isfinite(field->reachScale) || !(field->reachScale > 0.0))
+                    Error("Scattering field reach_scale must be more than 0; 1 is the physical reach.");
+            }
+            else if (CurrentTokenText() == "orders")
+            {
+                fieldOnly("orders");
+                once(hadOrders, "orders");
+                field->orders = (int)count("orders", 2, 64);
+            }
+            else if (CurrentTokenText() == "directions")
+            {
+                fieldOnly("directions");
+                once(hadDirections, "directions");
+                field->directions = (int)count("directions", 26, 26);
+            }
+            else
+            {
+                UNGET
+                EXIT
+            }
+        END_CASE
+    END_EXPECT
+    Parse_End();
+
+    if (object != nullptr)
+    {
+        if (!hadMember)
+            Error("An object's scattering_field block needs 'member on' or 'member off'.");
+        return;
+    }
+    if (!hadDomain)
+        Error("A scattering_field needs a domain { object { ... } }: the shape whose inside holds its members.");
+    if ((hadOrders || hadDirections) && (field->model == ScatteringModel::Diffusion))
+        Error("orders and directions belong to model ordinates; a diffusion field carries every order at once.");
+    if (!MatchesTags(field->tags, sceneData->parseFilterTags))
+        return;
+    const BoundingBox& box = field->domain->BBox;
+    for (const auto& other : sceneData->scatteringFields)
+    {
+        const BoundingBox& o = other->domain->BBox;
+        bool overlap = true, inside = true, outside = true;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            const DBL lo = box.lowerLeft[axis], hi = lo + box.size[axis];
+            const DBL olo = o.lowerLeft[axis], ohi = olo + o.size[axis];
+            overlap = overlap && (lo < ohi) && (olo < hi);
+            inside = inside && (lo >= olo) && (hi <= ohi);
+            outside = outside && (olo >= lo) && (ohi <= hi);
+        }
+        if (overlap && !inside && !outside)
+            Error("The scattering_field at %s overlaps the one at %s only partly; nest one domain inside the other or "
+                  "keep them apart.", where.c_str(), other->where.c_str());
+    }
+    if (sceneData->scatteringFields.empty())
+        Warning("scattering_field is parsed and checked, but this build does not carry light through it yet.");
+    sceneData->scatteringFields.push_back(std::move(field));
 }
 
 //******************************************************************************
@@ -9182,6 +9380,10 @@ ObjectPtr Parser::Parse_Object_Mods (ObjectPtr Object)
             END_EXPECT
             Parse_End ();
 #endif
+        END_CASE
+
+        CASE(SCATTERING_FIELD_TOKEN)
+            Parse_Scattering_Field(Object);
         END_CASE
 
         CASE(SUBSURFACE_TOKEN)

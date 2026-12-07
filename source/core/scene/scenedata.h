@@ -68,6 +68,7 @@
 #include "core/scene/atmosphere_fwd.h"
 #include "core/scene/camera.h"
 #include "core/scene/tagfilter.h"
+#include "core/lighting/scatteringfield.h"
 #include "core/shape/truetype.h"
 
 namespace pov
@@ -259,6 +260,8 @@ class SceneData
         bool LightInPreparedSet(const LightSource& light, PreparedSetId index) const;
         /// lit_by_tags queries, one entry per distinct expression; a block names its own by index, -1 when it has none
         std::vector<TagFilter> litByQueries;
+        /// the scene's scattering_field blocks, in parse order
+        std::vector<std::unique_ptr<ScatteringFieldSettings>> scatteringFields;
         /// by query, then by LightSource::index of a global light: whether the light's tags match; see ResolveLitByTags
         std::vector<std::vector<bool>> litByMembers;
         /// the same by LightSource::index of a group light; a group light reaches a member only if its query selects it too
