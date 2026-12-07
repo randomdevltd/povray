@@ -150,6 +150,8 @@ const int kCloudNoDepthLevel = -10000;
 /// Memory all subsurface clouds may take together when global_settings { subsurface { memory MB } } sets a cap; without
 /// one they take the memory they need, and the system's own out-of-memory failure stops the render.
 const double kSubsurfaceUncappedMB = 0.0;
+/// A map record's place among its read's points when no point is made of it: on a part with no inside, or inside the body.
+const std::uint32_t kSubsurfaceSheetPlace = 0xFFFFFFFFu, kSubsurfaceInsidePlace = 0xFFFFFFFEu;
 
 /// The most map points per square millimetre a bounded method 2 body without its own subsurface { domain_cells } asks: it
 /// asks one per square of its material's shortest diffusion length 1/sigma_tr at its colour, at most this many, a spacing
@@ -359,6 +361,11 @@ class SubsurfaceStore final
         /// The memory and table figures of the statistics, for all views so far.
         void Totals(SubsurfaceCloudStatistics& stats) const;
         bool ClosedMesh(const void *mesh, const std::function<bool()>& compute);
+        /// The place each record of a map read holds among the read's points (kSubsurfaceSheetPlace or kSubsurfaceInsidePlace
+        /// for a record no point is made of), made once by the first of the cells cut from that read to ask and shared by the others; read names
+        /// the read's object, cube and levels. Its bytes are counted with the surface maps.
+        std::shared_ptr<const std::vector<std::uint32_t>> ReadPlaces(const SubsurfaceCellKey& read,
+                                                                     const std::function<std::vector<std::uint32_t>()>& compute);
         std::shared_ptr<const float> Layer(const SubsurfaceBoundary& boundary, int step, int k);
         std::shared_ptr<const SubsurfaceBoundary> Boundary(double eta);
         /// Counts the clouds against a memory budget, spilling ready cells beyond it; a null budget leaves them in memory.
@@ -396,6 +403,13 @@ class SubsurfaceStore final
         std::unordered_map<SubsurfaceCellKey, std::shared_ptr<SubsurfaceCell>, SubsurfaceCellKeyHash> cells;
         std::map<const void*, bool> closedMeshes;
         std::mutex closedMeshesMutex;
+        struct ReadPlacesEntry final
+        {
+            std::once_flag once;
+            std::shared_ptr<const std::vector<std::uint32_t>> places;
+        };
+        std::unordered_map<SubsurfaceCellKey, std::shared_ptr<ReadPlacesEntry>, SubsurfaceCellKeyHash> readPlaces;
+        std::mutex readPlacesMutex;
         size_t cap, charged = 0, staged = 0, peak = 0, refused = 0;
         double progress = 0.0, refusedAt = 0.0;
         std::unordered_map<const void*, size_t> mapBytes; ///< what each map read by the clouds held when last counted
@@ -449,6 +463,11 @@ class SubsurfaceCache final
         std::vector<BudgetObject> Budgets() const;
         /// Whether a mesh's triangles close it: each edge shared by exactly two of them; computed once per mesh.
         bool ClosedMesh(const void *mesh, const std::function<bool()>& compute) { return store->ClosedMesh(mesh, compute); }
+        std::shared_ptr<const std::vector<std::uint32_t>> ReadPlaces(const SubsurfaceCellKey& read,
+                                                                     const std::function<std::vector<std::uint32_t>()>& compute)
+        {
+            return store->ReadPlaces(read, compute);
+        }
         /// The camera that cells space their points for: the first of the view's threads to set it, so every thread builds
         /// alike; id names its spacing in the keys of cells off the surface map, 0 while it is unset.
         void SetCamera(const Vector3d& location, double pixelSize, double pixelAngle);
