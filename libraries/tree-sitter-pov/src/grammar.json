@@ -1446,10 +1446,6 @@
         },
         {
           "type": "STRING",
-          "value": "resolution"
-        },
-        {
-          "type": "STRING",
           "value": "rgb"
         },
         {
@@ -1503,6 +1499,10 @@
         {
           "type": "STRING",
           "value": "scattering"
+        },
+        {
+          "type": "STRING",
+          "value": "scattering_field"
         },
         {
           "type": "STRING",
@@ -4893,6 +4893,10 @@
         },
         {
           "type": "STRING",
+          "value": "scale_lumens"
+        },
+        {
+          "type": "STRING",
           "value": "seed"
         },
         {
@@ -7758,10 +7762,6 @@
       },
       {
         "type": "STRING",
-        "value": "resolution"
-      },
-      {
-        "type": "STRING",
         "value": "rgb"
       },
       {
@@ -7810,11 +7810,19 @@
       },
       {
         "type": "STRING",
+        "value": "scale_lumens"
+      },
+      {
+        "type": "STRING",
         "value": "scallop_wave"
       },
       {
         "type": "STRING",
         "value": "scattering"
+      },
+      {
+        "type": "STRING",
+        "value": "scattering_field"
       },
       {
         "type": "STRING",

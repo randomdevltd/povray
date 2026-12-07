@@ -8200,12 +8200,44 @@ static void SetScatteringFieldMember(ObjectPtr object, bool member)
             SetScatteringFieldMember(child, member);
 }
 
+// Two domains cross when they share inside points and neither holds the other: their bounds rule it out, else
+// inside tests on a lattice over both bounds (a crossing thinner than a lattice step can pass unseen).
+bool Parser::ScatteringDomainsCross(ObjectPtr a, ObjectPtr b)
+{
+    const BoundingBox &ba = a->BBox, &bb = b->BBox;
+    Vector3d lo, hi;
+    for (int axis = 0; axis < 3; axis++)
+    {
+        const DBL alo = ba.lowerLeft[axis], ahi = alo + ba.size[axis], blo = bb.lowerLeft[axis], bhi = blo + bb.size[axis];
+        if ((ahi <= blo) || (bhi <= alo))
+            return false;
+        lo[axis] = std::min(alo, blo);
+        hi[axis] = std::max(ahi, bhi);
+    }
+    constexpr int kSteps = 24;
+    bool both = false, onlyA = false, onlyB = false;
+    for (int i = 0; i < kSteps; i++)
+        for (int j = 0; j < kSteps; j++)
+            for (int k = 0; k < kSteps; k++)
+            {
+                const Vector3d p = lo + (hi - lo) * Vector3d((i + 0.5) / kSteps, (j + 0.5) / kSteps, (k + 0.5) / kSteps);
+                const bool inA = Inside_Object(p, a, &mThreadData), inB = Inside_Object(p, b, &mThreadData);
+                both = both || (inA && inB);
+                onlyA = onlyA || (inA && !inB);
+                onlyB = onlyB || (inB && !inA);
+                if (both && onlyA && onlyB)
+                    return true;
+            }
+    return false;
+}
+
 // A top-level scattering_field block, or with an object that object's own `scattering_field { member off }`.
 void Parser::Parse_Scattering_Field(ObjectPtr object)
 {
-    const std::string where = CurrentSourceLine();
-    std::unique_ptr<ScatteringFieldSettings> field(new ScatteringFieldSettings);
-    field->where = where;
+    // an object's block sets one flag; only a scene field needs its settings
+    std::unique_ptr<ScatteringFieldSettings> field((object == nullptr) ? new ScatteringFieldSettings : nullptr);
+    if (field)
+        field->where = CurrentSourceLine();
     bool hadMember = false, hadDomain = false, hadMembers = false, hadModel = false, hadResolution = false,
          hadCells = false, hadSamples = false, hadReach = false, hadOrders = false, hadDirections = false, hadTags = false;
     auto fieldOnly = [&](const char *item) {
@@ -8225,14 +8257,34 @@ void Parser::Parse_Scattering_Field(ObjectPtr object)
         return value;
     };
 
+    auto parseDomain = [&]() {
+        fieldOnly("domain");
+        once(hadDomain, "domain");
+        Parse_Begin();
+        field->domain = Parse_Object();
+        if (field->domain == nullptr)
+            Expectation_Error("object");
+        Parse_End();
+        const ObjectPtr d = field->domain;
+        Resolve_Mesh_Geometry(d);
+        if (Test_Flag(d, INFINITE_FLAG) || !d->BBox.finite || !d->BBox.finiteInterior ||
+            Test_Flag(d, INVERTED_FLAG) || (d->Type & PATCH_OBJECT) || (d->Type & NO_INSIDE_OBJECT))
+            Error("A scattering_field domain must be a finite solid with an inside (a box, sphere, union of solids "
+                  "and the like); its inside holds the field's members.");
+    };
+
     Parse_Begin();
     if (object == nullptr)
     {
         EXPECT_ONE
             CASE5 (STRING_LITERAL_TOKEN, CHR_TOKEN, SUBSTR_TOKEN, STR_TOKEN, VSTR_TOKEN)
             CASE5 (CONCAT_TOKEN, STRUPR_TOKEN, STRLWR_TOKEN, DATETIME_TOKEN, STRING_ID_TOKEN)
-                UNGET
+                // a string named domain is the domain block when a brace follows
+                if ((CurrentTokenText() == "domain") && Peek_Token(LEFT_CURLY_TOKEN))
+                    parseDomain();
+                else
                 {
+                    UNGET
                     char *name = Parse_C_String();
                     field->name = name;
                     POV_FREE(name);
@@ -8271,22 +8323,11 @@ void Parser::Parse_Scattering_Field(ObjectPtr object)
                     Error("'member' belongs in an object's scattering_field block, to take that object out of every field "
                           "(member off) or keep it in (member on).");
                 once(hadMember, "member");
-                SetScatteringFieldMember(object, Allow_Float(1.0) > 0.0);
+                SetScatteringFieldMember(object, Parse_Float() > 0.0);
             }
             else if (CurrentTokenText() == "domain")
             {
-                fieldOnly("domain");
-                once(hadDomain, "domain");
-                Parse_Begin();
-                field->domain = Parse_Object();
-                if (field->domain == nullptr)
-                    Expectation_Error("object");
-                Parse_End();
-                const ObjectPtr d = field->domain;
-                if (Test_Flag(d, INFINITE_FLAG) || !d->BBox.finite || !d->BBox.finiteInterior ||
-                    Test_Flag(d, INVERTED_FLAG) || (d->Type & PATCH_OBJECT))
-                    Error("A scattering_field domain must be a finite solid with an inside (a box, sphere, union of solids "
-                          "and the like); its inside holds the field's members.");
+                parseDomain();
             }
             else if (CurrentTokenText() == "members")
             {
@@ -8363,23 +8404,10 @@ void Parser::Parse_Scattering_Field(ObjectPtr object)
         Error("orders and directions belong to model ordinates; a diffusion field carries every order at once.");
     if (!MatchesTags(field->tags, sceneData->parseFilterTags))
         return;
-    const BoundingBox& box = field->domain->BBox;
     for (const auto& other : sceneData->scatteringFields)
-    {
-        const BoundingBox& o = other->domain->BBox;
-        bool overlap = true, inside = true, outside = true;
-        for (int axis = 0; axis < 3; axis++)
-        {
-            const DBL lo = box.lowerLeft[axis], hi = lo + box.size[axis];
-            const DBL olo = o.lowerLeft[axis], ohi = olo + o.size[axis];
-            overlap = overlap && (lo < ohi) && (olo < hi);
-            inside = inside && (lo >= olo) && (hi <= ohi);
-            outside = outside && (olo >= lo) && (ohi <= hi);
-        }
-        if (overlap && !inside && !outside)
+        if (ScatteringDomainsCross(field->domain, other->domain))
             Error("The scattering_field at %s overlaps the one at %s only partly; nest one domain inside the other or "
-                  "keep them apart.", where.c_str(), other->where.c_str());
-    }
+                  "keep them apart.", field->where.c_str(), other->where.c_str());
     if (sceneData->scatteringFields.empty())
         Warning("scattering_field is parsed and checked, but this build does not carry light through it yet.");
     sceneData->scatteringFields.push_back(std::move(field));

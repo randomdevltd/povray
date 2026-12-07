@@ -996,6 +996,7 @@ class Parser final
 
         void Parse_Global_Settings();
         void Parse_Scattering_Field(ObjectPtr object);
+        bool ScatteringDomainsCross(ObjectPtr a, ObjectPtr b);
         void Global_Setting_Warn();
 
         void Set_CSG_Children_Flag(ObjectPtr, unsigned int, unsigned int, unsigned int);

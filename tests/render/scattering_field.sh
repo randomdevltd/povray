@@ -8,7 +8,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 fail() { echo "scattering_field: $1" >&2; exit 1; }
-run() { "$POVRAY" +i"$1" +w1 +h1 +wt1 -f -d -p -v -gp "$@" >"$1.log" 2>&1; }
+run() { file=$1; shift; "$POVRAY" +i"$file" +w1 +h1 +wt1 -f -d -p -v -gp "$@" >"$file.log" 2>&1; }
 flat() { tr '\n' ' ' <"$1.log" | tr -s '[:space:]' ' '; }
 write() {
     { if [ "$2" = pov ]; then echo '#version 3.8;'; fi
@@ -52,11 +52,21 @@ rejects domain_in_object 'belongs to a top-level' 'sphere { 0, 1 scattering_fiel
 rejects empty_object "needs 'member on' or 'member off'" 'sphere { 0, 1 scattering_field { } }'
 rejects partial_overlap 'overlaps the one at' 'scattering_field { domain { box { -2, 2 } } }
 scattering_field { domain { box { 0, 3 } } }'
+rejects flat_domain 'must be a finite solid' 'scattering_field { domain { polygon { 4, <0, 0>, <1, 0>, <1, 1>, <0, 1> } } }'
+rejects bare_member 'Parse Error' 'sphere { 0, 1 scattering_field { member } }'
 accepts nested 'scattering_field { domain { box { -4, 4 } } }
 scattering_field { domain { box { -1, 1 } } }
 scattering_field { domain { box { 10, 12 } } }'
+# bounds that overlap are not domains that overlap
+accepts apart_spheres 'scattering_field { domain { sphere { 0, 1 } } }
+scattering_field { domain { sphere { <1.5, 1.5, 0>, 1 } } }'
+rejects sphere_crossing 'overlaps the one at' 'scattering_field { domain { sphere { 0, 1 } } }
+scattering_field { domain { box { -0.8, 0.8 } } }'
 
 # the field's words stay free as names
+write domain_string pov '#declare domain = "a";
+scattering_field { domain { box { -2, 2 } } }'
+run domain_string.pov || { cat domain_string.pov.log; fail "a string named domain took the domain block as the field's name"; }
 write names pov '#declare domain = 1; #declare members = 2; #declare model = 3; #declare resolution = 4;
 #declare reach_scale = 5; #declare orders = 6; #declare directions = 7; #declare member = 8;
 sphere { 0, domain + members + model + resolution + reach_scale + orders + directions + member }'
@@ -70,6 +80,9 @@ run names.pov4 || { cat names.pov4.log; fail "the field's words are not free as 
 write tagged pov4 'scattering_field { domain { box { -2, 2 } } tags { "glow" } }
 scattering_field { domain { box { 0, 3 } } tags { "other" } }'
 run tagged.pov4 Filter_Tags='"other"' || { cat tagged.pov4.log; fail "a field removed by Filter_Tags still took part"; }
+flat tagged.pov4 | grep -F "does not carry light through it yet" >/dev/null || fail "the field Filter_Tags keeps was dropped too"
+run tagged.pov4 Filter_Tags='"none_of_them"' || { cat tagged.pov4.log; fail "filtering out every field failed"; }
+if flat tagged.pov4 | grep -F "does not carry light through it yet" >/dev/null; then fail "a field Filter_Tags rejects was kept"; fi
 
 # until the field carries light, a scene renders the same with it as without it
 for field in 0 1; do
