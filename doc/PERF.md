@@ -1528,8 +1528,17 @@ also join studs and limbs.
 
 Cost: one short ray per map point at each level read for the area and per point taken into a cell, one per shading point
 on the map, and a few at the end of each run and failed probe (up to eight for a crease or step probe that finds no
-gap), each searching at most D along a face normal or 16 D along a run. The fewer points (no joint walls) can
-land the body one map level finer at the same `domain_cells`, as on `distribution/scenes/subsurface/bridge-gaps.pov`.
+gap), each searching at most D along a face normal or 16 D along a run. `BodyHit` enters a union only through the
+children whose boxes that short segment crosses (`CSG::Visit_Ray_Children`), not every member along the whole line:
+on a brick snowman at `domain_cells 16384` that cut the run's intersection tests by about 6%, with images unchanged.
+
+Measured on a brick snowman of about 7800 members with 0.2 mm side and 0.17 mm layer joints, `domain_cells 131072`,
+two cameras (300x400 and 320x320), 8 threads, against the same body gapped without the item and with its bricks
+overlapping: the body's area 51,940 against 94,340 gapped and 51,370 overlapping, as 100,033 joint-wall map points
+leave; cloud points 128,569 against 228,602 and 124,573; process peak 2974 MiB against 3012 and 2922; CPU 3207 s
+against 3474 and 2165. Lighting the cloud points takes 600 thread-seconds against 307 and 232: runs that carried on
+across joints reach several bricks deep, where they stopped at the first joint before. That phase covers only the 4
+cells this body has at that budget, so few threads share it, and the wall time was about twice the gapped body's.
 
 ## Adaptive surface bounce nodes
 

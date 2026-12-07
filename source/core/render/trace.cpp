@@ -10054,7 +10054,7 @@ bool Trace::BridgedFace(ObjectPtr object, const Vector3d& p, const Vector3d& out
         return false;
     Intersection hit;
     Ray ray(ticket, p + outward * probe, outward, Ray::SubsurfaceRay);
-    return FindIntersection(object, hit, ray, bridge - probe) && (hit.Depth <= bridge - probe);
+    return BodyHit(object, hit, ray, bridge - probe);
 }
 
 bool Trace::BridgesGap(ObjectPtr object, const Intersection& exit, const Vector3d& past, const Vector3d& dir, double bridge,
@@ -10070,11 +10070,37 @@ bool Trace::BridgesGap(ObjectPtr object, const Intersection& exit, const Vector3
     const double cosine = (length > 0.0) ? fabs(dot(normal, dir)) / length : 1.0;
     const double reach = SubsurfaceBridgeReach(cosine, bridge);
     Ray ray(ticket, past, dir, Ray::SubsurfaceRay);
-    if (!FindIntersection(object, far, ray, reach) || !(far.Depth <= reach))
+    if (!BodyHit(object, far, ray, reach))
         return false;
     // a slit's two faces are near parallel; curved faces apart (two parts) meet the run at different slants
     across = far.Depth;
     return SubsurfaceBridgesRun(across, max(cosine, FaceCosine(far, dir)), bridge);
+}
+
+// The body's nearest hit along a ray within length (scene units): a union is entered only through its children whose boxes
+// the segment crosses, so a short probe in a body of thousands of members tests the few about it, not every member along the
+// whole line.
+bool Trace::BodyHit(ObjectPtr object, Intersection& hit, const Ray& ray, double length)
+{
+    const CSGUnion *csg = dynamic_cast<const CSGUnion*>(object);
+    if ((csg == nullptr) || (dynamic_cast<const CSGMerge*>(object) != nullptr) || !object->Clip.empty() ||
+        Test_Flag(object, INVERTED_FLAG) || !object->Bound.empty())
+        return FindIntersection(object, hit, ray, length) && (hit.Depth <= length);
+    struct Visit { Trace *trace; const Ray& ray; double length; Intersection& best; bool found; } visit{this, ray, length, hit, false};
+    csg->Visit_Ray_Children(ray, 0.0, length, [](void *context, ObjectPtr child)
+    {
+        Visit& v = *static_cast<Visit*>(context);
+        if ((child->Type & LIGHT_SOURCE_OBJECT) && reinterpret_cast<LightSource*>(child)->children.empty())
+            return;
+        Intersection near;
+        if (v.trace->BodyHit(child, near, v.ray, v.length) && (!v.found || (near.Depth < v.best.Depth)))
+        {
+            v.best = near;
+            v.length = near.Depth;
+            v.found = true;
+        }
+    }, &visit);
+    return visit.found;
 }
 
 // |cos| between a hit's face and a direction, 1 where the face gives no normal.
@@ -10108,14 +10134,14 @@ bool Trace::MaterialAt(const SubsurfaceCloud& cloud, const Vector3d& point, cons
     {
         Intersection ahead, behind;
         Ray forward(ticket, point, axes[k], Ray::SubsurfaceRay);
-        if (!FindIntersection(cloud.object, ahead, forward, longest) || !(ahead.Depth < longest))
+        if (!BodyHit(cloud.object, ahead, forward, longest))
             continue;
         const double cosine = FaceCosine(ahead, axes[k]);
         const double reach = SubsurfaceBridgeReach(cosine, bridge);
         if (!(ahead.Depth < reach))
             continue;
         Ray backward(ticket, point, -axes[k], Ray::SubsurfaceRay);
-        if (FindIntersection(cloud.object, behind, backward, reach - ahead.Depth) &&
+        if (BodyHit(cloud.object, behind, backward, reach - ahead.Depth) &&
             SubsurfaceBridgesRun(ahead.Depth + behind.Depth, max(cosine, FaceCosine(behind, axes[k])), bridge))
             return true;
     }
