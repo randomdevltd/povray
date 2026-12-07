@@ -1,0 +1,71 @@
+// Scattering-field proof scene, units mm: hollow bricks with gaps, a core and a buried light. Field=1 adds the
+// light the averaged field carries out of the pile, as emission from df3 files that proof_render.py writes.
+input Field = 0;
+input FieldName = "field";
+input FieldR = 0.0;
+input FieldG = 0.0;
+input FieldB = 0.0;
+input Layered = 0;
+
+global_settings { assumed_gamma 1 mm_per_unit 1 subsurface { method 2 } }
+camera { location <-70, 130, -430> look_at <0, 52, 24> angle 31 }
+background { rgb <0.02, 0.025, 0.04> }
+light_source { <-900, 1400, -700> rgb 2.5 }
+light_source { <500, 260, 900> rgb 1.5 spotlight point_at <0, 50, 24> radius 6 falloff 12 }
+
+let Abs = texture {
+  pigment { rgb <0.92, 0.9, 0.86> }
+  finish { diffuse 0.9 specular 0.4 roughness 0.01 subsurface { translucency 0.1 } }
+};
+
+// one df3 per channel over the domain box; emission counts at 1 - transmit, so colours carry 1000x
+let Lo = <-98, -1, -1>;
+let Hi = <98, 111, 51>;
+fn Channel(Name, Colour) {
+  density_file df3 Name interpolate 1
+  colour_map { [0 rgbt <0, 0, 0, 0.999>] [1 rgbt <Colour.x, Colour.y, Colour.z, 0.999>] }
+}
+fn Glow() { texture {
+  pigment {
+    average pigment_map {
+      [1 Channel(concat(FieldName, "-r.df3"), <3000 * FieldR, 0, 0>)]
+      [1 Channel(concat(FieldName, "-g.df3"), <0, 3000 * FieldG, 0>)]
+      [1 Channel(concat(FieldName, "-b.df3"), <0, 0, 3000 * FieldB>)]
+    }
+    scale Hi - Lo translate Lo
+  }
+  finish { ambient 0 diffuse 0 specular 0 emission 1 }
+} }
+
+fn Present(X, Y, Z) { mod(X * 7 + Y * 13 + Z * 5, 9) != 0 }
+fn Core(X, Y, Z) { Z == 1 && X >= 3 && X <= 6 && Y >= 2 && Y <= 6 }
+fn Heart(X, Y, Z) { Z == 1 && X == 9 && Y == 4 }
+
+fn Brick(P) {  // hollow 2x2 brick: shell, centre tube, four studs
+  merge {
+    difference { box { P, P + <15.8, 9.6, 15.8> } box { P + <1.2, -0.1, 1.2>, P + <14.6, 8.6, 14.6> } }
+    difference {
+      cylinder { P + <7.9, 0, 7.9>, P + <7.9, 8.7, 7.9>, 3.255 }
+      cylinder { P + <7.9, -0.1, 7.9>, P + <7.9, 8.6, 7.9>, 2.4 }
+    }
+    for (I = 0 to 1) { for (J = 0 to 1) {
+      cylinder { P + <3.9 + 8 * I, 9.5, 3.9 + 8 * J>, P + <3.9 + 8 * I, 11.3, 3.9 + 8 * J>, 2.4 }
+    } }
+    texture { Abs }
+    if (Field == 1 || Layered == 1) { Glow() }
+    interior { ior 1.5 }
+  }
+}
+
+fn Cell(X, Y, Z) { <X * 16 - 96, Y * 9.6, Z * 16> }
+
+union {
+  for (X = 0 to 11) { for (Y = 0 to 9) { for (Z = 0 to 2) {
+    if (!Core(X, Y, Z) && !Heart(X, Y, Z) && Present(X, Y, Z)) { Brick(Cell(X, Y, Z)) }
+  } } }
+}
+box { Cell(3, 2, 1), Cell(7, 7, 2) pigment { rgb 0.9 } finish { diffuse 0.8 } }
+sphere { Cell(9, 4, 1) + <8, 4.8, 8>, 4
+  pigment { rgb <1, 0.45, 0.3> } finish { ambient 0 emission 1 diffuse 0 }
+  light { pigment { rgb <1, 0.45, 0.3> } brightness scale_lumens(0.05, 0.001) lumens samples 16 }
+}
