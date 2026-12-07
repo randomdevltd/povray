@@ -225,6 +225,7 @@ struct SubsurfaceCell final : public SpillBlock
     double step[3] = {}; ///< between points on a surface facing each axis, in scene units
     int lights = 0;
     bool usable = false;
+    bool empty = false; ///< ready and usable with no points: never spilled, so a gather passes it by without a pin
     std::uint64_t view = 0; ///< the view of the scene that built it
     SubsurfaceStepTerm term = kStepDiffusion; ///< the rule that set its finest step
     size_t charged = 0, staged = 0; ///< bytes of its finished arrays counted against the cap; of its rows while casting
@@ -278,6 +279,7 @@ struct SubsurfaceCellKey final
     bool radiosity; ///< whether its points carry the radiosity cache's light as well as the lights'
     size_t preparedSetId;
     int depthLevel; ///< where the diffusion would set too coarse a step for its depth, the step is 2^depthLevel scene units
+    int readLevel = 0; ///< on a surface map: the level of the cube whose map read the cell takes its points from
     double lightSamples = 1.0;
     bool normals = true; ///< whether entry lighting uses texture normals
     /// What of its view a cell's contents depend on, 0 where nothing does, so that views of one scene share the rest: the
@@ -289,7 +291,7 @@ struct SubsurfaceCellKey final
     bool operator==(const SubsurfaceCellKey& o) const
     {
         return object == o.object && sizeLevel == o.sizeLevel && x == o.x && y == o.y && z == o.z && radiosity == o.radiosity &&
-               photons == o.photons && preparedSetId == o.preparedSetId && depthLevel == o.depthLevel && lightSamples == o.lightSamples && normals == o.normals &&
+               photons == o.photons && preparedSetId == o.preparedSetId && depthLevel == o.depthLevel && readLevel == o.readLevel && lightSamples == o.lightSamples && normals == o.normals &&
                camera == o.camera && view == o.view && photonShot == o.photonShot && lights == o.lights;
     }
 };
