@@ -138,8 +138,9 @@ each voxel reads its own wall thickness, thicker at the lit face than the slab's
 
 Closed occluders: medium that light cannot reach without crossing an occluder face (the hollow inside a shell core)
 is made opaque. Voxel centres are linked to their face neighbours unless the segment between them meets an occluder,
-and medium no chain of links joins to a voxel where light enters a member, to where its crossing light is placed, or to
-the domain's edge (open air) is closed off, so a shell thinner than a voxel no longer leaks the averaged medium into
+and medium no chain of links joins to where crossing light is placed (counted only where the place lies on its voxel
+centre's side of every occluder: a wall thinner than a voxel splits it, and the links follow centres) or to the
+domain's edge (open air) is closed off, so a shell thinner than a voxel no longer leaks the averaged medium into
 its inside. A closed-off voxel takes its own occluder's albedo, else its neighbours'.
 
 Approximations kept: the crossing share leaves the member diffusely (the splat's isotropic lines, weighted by their

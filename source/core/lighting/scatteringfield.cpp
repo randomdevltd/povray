@@ -958,6 +958,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         std::uint32_t to, alt, from;
         float light[kChannels];
         std::int16_t hit; ///< the occluder the light meets first, whose albedo it takes; -1 for a member's face
+        std::uint8_t reaches; ///< bit 0: the place in `to` sees its centre with no occluder between; bit 1: in `alt`
     };
     struct Onward final
     {
@@ -1160,15 +1161,36 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                         return std::uint32_t(grid->Index(cell[0], cell[1], cell[2]));
                     };
                     const Vector3d start = o.at + o.dir * inset;
-                    const Moved m{ voxelOf(start + o.dir * (arrive - before)), voxelOf(start + o.dir * leftAt), o.from,
-                                   { o.light[0], o.light[1], o.light[2] }, std::int16_t(hit) };
+                    const Vector3d places[2] = { start + o.dir * (arrive - before), start + o.dir * leftAt };
+                    Moved m{ voxelOf(places[0]), voxelOf(places[1]), o.from, { o.light[0], o.light[1], o.light[2] },
+                             std::int16_t(hit), 0 };
+                    // whether each place lies on its voxel centre's side of every occluder: a voxel a thin wall
+                    // crosses has its centre on one side only, and the flood below follows centres
+                    const std::uint32_t at[2] = { m.to, m.alt };
+                    for (int e = 0; e < 2; e++)
+                    {
+                        if (at[e] >= count)
+                            continue;
+                        const int ci = int(at[e] % nx), cj = int((at[e] / nx) % ny), ck = int(at[e] / (std::size_t(nx) * ny));
+                        const Vector3d toCentre = centreOf(ci, cj, ck) - places[e];
+                        const double length = toCentre.length();
+                        bool clear = true;
+                        if (length > sliver)
+                        {
+                            tracer.Trace(places[e], toCentre / length, 0.0, length, sliver);
+                            for (const Run& run : tracer.runs)
+                                clear = clear && (run.state != State::Opaque);
+                        }
+                        if (clear)
+                            m.reaches |= std::uint8_t(1u << e);
+                    }
                     // this voxel's records are the row's last; one with the same places takes the light
                     std::vector<Moved>& list = moved[row];
                     bool merged = false;
                     for (std::size_t q = list.size(); (q > 0) && (list[q - 1].from == m.from) && !merged; q--)
                     {
                         Moved& e = list[q - 1];
-                        if ((e.to == m.to) && (e.alt == m.alt) && (e.hit == m.hit))
+                        if ((e.to == m.to) && (e.alt == m.alt) && (e.hit == m.hit) && (e.reaches == m.reaches))
                         {
                             for (int c = 0; c < kChannels; c++)
                                 e.light[c] += m.light[c];
@@ -1200,7 +1222,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     // What light cannot reach is opaque too: the hollow inside a closed occluder (a shell core) is reached only through
     // its walls, which a wall thinner than a voxel would let the averaged medium leak through. Each medium voxel's centre
     // is linked to its face neighbours' unless the segment between them meets an occluder (or starts inside one); medium
-    // that no chain of links joins to a voxel where light enters a member is closed off and becomes the occluder it lies in.
+    // that no chain of links joins to where crossing light is placed, or to the domain's edge, is closed off and becomes the occluder it lies in.
     tracers.clear();
     std::size_t closedOff = 0;
     double floodBytes = 0.0;
@@ -1255,14 +1277,16 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                 queue.push_back(std::uint32_t(v));
             }
         };
-        // where light enters members, and where the light crossing them is placed
-        for (std::size_t v = 0; v < count; v++)
-            if ((entering[0][v] > 0.0f) || (entering[1][v] > 0.0f) || (entering[2][v] > 0.0f))
-                seed(v);
-        // (the one the solve will use: where it meets the face if that is medium, else where it left the member)
+        // where the light crossing members is placed (the voxel the solve will use: where it meets the face if that is
+        // medium, else where it left the member), when the place is on its centre's side of the walls; the light is
+        // placed in that voxel all the same, and if the flood does not reach it, goes to the other or is not carried
         for (const std::vector<Moved>& list : moved)
             for (const Moved& m : list)
-                seed(((m.to < count) && (grid->kind[m.to] == ScatteringVoxel::Medium)) ? m.to : m.alt);
+            {
+                const bool first = (m.to < count) && (grid->kind[m.to] == ScatteringVoxel::Medium);
+                if (m.reaches & (first ? 1u : 2u))
+                    seed(first ? m.to : m.alt);
+            }
         // medium open to the domain's edge (the grid's faces, or outside voxels) is open air, never closed off
         for (std::size_t v = 0; v < count; v++)
         {
