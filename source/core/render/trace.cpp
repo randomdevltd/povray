@@ -9427,7 +9427,9 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
     } clock{threadData->Stats(), started};
     int stride = cell.lights * MathColour::channels;
     int first = job * kCloudLightBatch, last = min(int(cell.points.size()), first + kCloudLightBatch);
-    SubsurfacePhotonReceiver receiverState(threadData->litObjectIgnoresPhotons, cloud.object, cloud.photons);
+    // a point's shadows read the photon targets as its body receives them, whichever worker lights it and whatever
+    // receiver that worker shaded last, so the flag is set whether or not the cloud gathers photons
+    SubsurfacePhotonReceiver receiverState(threadData->litObjectIgnoresPhotons, cloud.object, true);
     PhotonGatherer *gatherer = nullptr;
     if (key.photons)
     {
@@ -10462,6 +10464,10 @@ const SubsurfaceCell *Trace::FindSubsurfaceCell(const SubsurfaceCloud& cloud, co
     const Vector3d q = cloud.map ? cloud.map->ToMap(world) : world;
     Vector3d key(CloudCellIndex(q[X] - cloud.origin[X], cloud.size), CloudCellIndex(q[Y] - cloud.origin[Y], cloud.size),
                  CloudCellIndex(q[Z] - cloud.origin[Z], cloud.size));
+    // cells split from a map read hold a point on a face in the cell above it, as the map's cubes do (TakeMapPoints)
+    if (cloud.map && (cloud.litLevel > cloud.readLevel))
+        for (int a = 0; a < 3; a++)
+            key[a] = floor((q[a] - cloud.origin[a]) / cloud.size);
     for (int i = 0; i < cloud.cells.size(); i++)
         if ((cloud.coords[i] - key).lengthSqr() < 0.25)
             return cloud.cells[i];

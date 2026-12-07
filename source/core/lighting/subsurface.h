@@ -279,7 +279,6 @@ struct SubsurfaceCellKey final
     bool radiosity; ///< whether its points carry the radiosity cache's light as well as the lights'
     size_t preparedSetId;
     int depthLevel; ///< where the diffusion would set too coarse a step for its depth, the step is 2^depthLevel scene units
-    int readLevel = 0; ///< on a surface map: the level of the cube whose map read the cell takes its points from
     double lightSamples = 1.0;
     bool normals = true; ///< whether entry lighting uses texture normals
     /// What of its view a cell's contents depend on, 0 where nothing does, so that views of one scene share the rest: the
@@ -288,6 +287,9 @@ struct SubsurfaceCellKey final
     std::uint64_t camera = 0, view = 0, photonShot = 0;
     /// the lights its object's parts receive (their lit_by_tags queries resolved in its view), as a hash of their indices
     std::uint64_t lights = 0;
+    /// on a surface map: the level of the cube whose map read the cell takes its points from (after the fields the
+    /// gathers give in order)
+    int readLevel = 0;
     bool operator==(const SubsurfaceCellKey& o) const
     {
         return object == o.object && sizeLevel == o.sizeLevel && x == o.x && y == o.y && z == o.z && radiosity == o.radiosity &&
@@ -475,6 +477,7 @@ class SubsurfaceCache final
         std::condition_variable offered;
         std::vector<std::pair<const SubsurfaceCell*, std::shared_ptr<std::function<bool(Trace&)>>>> offers;
         size_t nextOffer = 0;
+        std::atomic<size_t> offerCount{0}; ///< offers.size(), read without the lock by a poll that does not wait
         mutable std::mutex mutex;
         std::unordered_map<const SubsurfaceCell*, std::shared_ptr<SubsurfaceCell>> used; ///< the cells this view acquired
         struct UnservedEntry { std::string description; std::atomic<std::uint64_t> count{0}; };

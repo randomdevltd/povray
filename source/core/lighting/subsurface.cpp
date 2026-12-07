@@ -831,6 +831,7 @@ void SubsurfaceCache::Offer(const SubsurfaceCell *cell, std::function<bool(Trace
     {
         std::lock_guard<std::mutex> lock(offersMutex);
         offers.emplace_back(cell, std::make_shared<std::function<bool(Trace&)>>(std::move(work)));
+        offerCount.store(offers.size(), std::memory_order_release);
     }
     offered.notify_all();
 }
@@ -839,12 +840,16 @@ void SubsurfaceCache::Withdraw(const SubsurfaceCell *cell)
 {
     std::lock_guard<std::mutex> lock(offersMutex);
     offers.erase(std::remove_if(offers.begin(), offers.end(), [cell](const auto& offer) { return offer.first == cell; }), offers.end());
+    offerCount.store(offers.size(), std::memory_order_release);
     offered.notify_all();
 }
 
 bool SubsurfaceCache::Help(Trace& trace, std::chrono::milliseconds wait)
 {
     std::vector<std::shared_ptr<std::function<bool(Trace&)>>> works;
+    // the poll before each pixel block costs nothing while no cell is being built
+    if ((wait.count() == 0) && (offerCount.load(std::memory_order_acquire) == 0))
+        return false;
     {
         std::unique_lock<std::mutex> lock(offersMutex);
         if (offers.empty() && (wait.count() > 0))
