@@ -8856,6 +8856,16 @@ void Trace::SubsurfaceCellSteps(const SubsurfaceCloud& cloud, const SubsurfaceCe
     }
 }
 
+// Adds the thread time from its start to a statistic when it goes, for the cells' build and wait times.
+struct CloudClock final
+{
+    RenderStatistics& stats;
+    IntStatsIndex index;
+    std::chrono::steady_clock::time_point started;
+    CloudClock(RenderStatistics& s, IntStatsIndex i) : stats(s), index(i), started(std::chrono::steady_clock::now()) {}
+    ~CloudClock() { stats[index] += static_cast<POV_ULONG>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count()); }
+};
+
 // Points on the object inside one cell, where lines along the axes cross it, each lit by every light. The caller builds
 // it; other threads that need it meanwhile help with its jobs.
 void Trace::BuildSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell)
@@ -8910,6 +8920,7 @@ void Trace::BuildSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceCe
         }
         cell.changed.notify_all();
         WorkOnSubsurfaceCell(cloud, key, cell, true);
+        std::unique_ptr<CloudClock> serial(new CloudClock(threadData->Stats(), Subsurface_Cloud_Serial_Nanoseconds));
         if ((cloud.map != nullptr) && !cell.failed)
             TakeMapPoints(cloud, key, cell);
         threadData->subsurfaceCache->CheckCap();
@@ -8978,7 +8989,9 @@ void Trace::BuildSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceCe
                 cell.next = cell.done = 0;
             }
             cell.changed.notify_all();
+            serial.reset();
             WorkOnSubsurfaceCell(cloud, key, cell, true);
+            serial.reset(new CloudClock(threadData->Stats(), Subsurface_Cloud_Serial_Nanoseconds));
             usable = !cell.failed;
             std::vector<float>().swap(cell.taps);
             std::vector<size_t>().swap(cell.tapStart);
@@ -9102,7 +9115,8 @@ bool Trace::WorkOnSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceC
         }
         else if ((builder && (cell.done == cell.jobs)) || idle)
             return ran;
-        else if (cell.changed.wait_for(lock, std::chrono::milliseconds(50)) == std::cv_status::timeout)
+        else if ([&]() { CloudClock waiting(threadData->Stats(), Subsurface_Cloud_Wait_Nanoseconds);
+                         return cell.changed.wait_for(lock, std::chrono::milliseconds(50)); }() == std::cv_status::timeout)
         {
             lock.unlock();
             cooperate();

@@ -2038,6 +2038,10 @@ void View::GetStatistics(POVMS_Object& renderStats)
                           double(stats[Subsurface_Cloud_Light_Nanoseconds]) * 1e-9, double(stats[Subsurface_Cloud_Internal_Nanoseconds]) * 1e-9,
                           double(stats[Subsurface_Cloud_Internal_Points]), double(stats[Subsurface_Cloud_Internal_Paths]),
                           double(stats[Subsurface_Cloud_Internal_Collisions]));
+        if (stats[Subsurface_Cloud_Serial_Nanoseconds] + stats[Subsurface_Cloud_Wait_Nanoseconds] > 0)
+            messages.Info("Method 2 cloud cells: %.3f thread-seconds building cells outside their shared jobs (taking points, the "
+                          "hierarchy), %.3f waiting on cells being built with none of their jobs left to take.",
+                          double(stats[Subsurface_Cloud_Serial_Nanoseconds]) * 1e-9, double(stats[Subsurface_Cloud_Wait_Nanoseconds]) * 1e-9);
         if (viewData.subsurfaceCache)
         {
             SubsurfaceCloudStatistics cloud = viewData.subsurfaceCache->Statistics();

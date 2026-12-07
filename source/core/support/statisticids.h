@@ -342,6 +342,8 @@ typedef enum INTSTATS
     Subsurface_Cloud_Internal_Paths, ///< the paths walked for them, one per sample and colour channel
     Subsurface_Cloud_Internal_Collisions, ///< the collisions those paths connected to the buried lights from
     Subsurface_Cloud_Internal_Nanoseconds, ///< thread time those paths took
+    Subsurface_Cloud_Serial_Nanoseconds, ///< thread time a cell's builder spent outside its jobs: taking its points, its hierarchy
+    Subsurface_Cloud_Wait_Nanoseconds, ///< thread time spent waiting on cells being built, with none of their jobs left to take
     Subsurface_Cloud_Internal_Estimate_Read, ///< shading points below their minimum_influence that read their buried lights from the cloud
     Subsurface_Cloud_Internal_Nearest, ///< shading points that took the nearest cloud point of their class, none lying within the gather
     Subsurface_Cloud_Internal_Unserved, ///< shading points of a body with a buried light the cloud could not serve
