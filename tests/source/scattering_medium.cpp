@@ -106,9 +106,9 @@ int main()
     // chord moments from length-weighted sums: chords of 2 and 6 mm, one each, every point of them sampled once
     {
         ChordSums s;
-        s.length = s.air = 8.0f;
-        s.airInverse = 2.0f / 2.0f + 6.0f / 6.0f;
-        s.airSquare = 2.0f * 2.0f + 6.0f * 6.0f;
+        s[ChordSums::kLength] = s[ChordSums::kAir] = 8.0f;
+        s[ChordSums::kAirInverse] = 2.0f / 2.0f + 6.0f / 6.0f;
+        s[ChordSums::kAirSquare] = 2.0f * 2.0f + 6.0f * 6.0f;
         const Structure m = Measure(s);
         Check("m1", m.m1, 4.0, 1e-6);
         Check("m2", m.m2, 20.0, 1e-6);
@@ -182,6 +182,46 @@ int main()
         const Ledger white = system.Solve(Q.data(), 1e-10, 20000, split, []() {});
         Check("white occluder takes nothing", white.occluded + 1.0, 1.0, 1e-15);
         Check("white occluder ledger", white.absorbed + white.leaked, white.source, 1e-8);
+    }
+
+    // one medium voxel walled in white on five faces: through an outside sixth face it leaks, through a black
+    // occluder there the same flux goes into the occluder; a white-walled lossless voxel elsewhere traps its source
+    {
+        const int size[3] = { 5, 3, 3 };
+        const std::size_t count = 45;
+        const double h = 2.0, D0 = 0.7, sa = 0.05;
+        const auto at = [](int i, int j, int k) { return (std::size_t(k) * 3 + j) * 5 + i; };
+        std::vector<float> D(count, 0.0f), sigma(count, 1.0f); // opaque voxels keep their albedo in sigma
+        std::vector<double> Q(count, 0.0);
+        const std::size_t centre = at(1, 1, 1), cavity = at(3, 1, 1);
+        D[centre] = float(D0);
+        sigma[centre] = float(sa);
+        D[cavity] = float(D0);
+        sigma[cavity] = 0.0f;
+        D[at(0, 1, 1)] = -1.0f; // outside
+        Q[centre] = 1.0;
+        Q[cavity] = 0.25;
+        const auto serial = [](std::size_t items, const std::function<void(std::size_t, std::size_t)>& body) { body(0, items); };
+        DiffusionSystem system;
+        system.Prepare(size, h, D.data(), sigma.data(), sigma.data(), serial);
+        const Ledger open = system.Solve(Q.data(), 1e-12, 100, serial, []() {});
+        const double face = RobinFace(D0, h, 1.0) / h;
+        Check("one voxel fluence", system.Phi()[centre], 1.0 / (sa + face), 1e-6); // coefficients are stored as floats
+        Check("one voxel leak", open.leaked, face / (sa + face) * h * h * h, 1e-6);
+        Check("trapped source", open.trapped, 0.25 * h * h * h, 1e-12);
+        Check("cavity fluence", system.Phi()[cavity] + 1.0, 1.0, 1e-15);
+        D[at(0, 1, 1)] = 0.0f;
+        sigma[at(0, 1, 1)] = 0.0f; // a black occluder
+        system.Prepare(size, h, D.data(), sigma.data(), sigma.data(), serial);
+        const Ledger black = system.Solve(Q.data(), 1e-12, 100, serial, []() {});
+        Check("black occluder fluence", system.Phi()[centre], 1.0 / (sa + face), 1e-6);
+        Check("black occluder takes the leak", black.occluded, open.leaked, 1e-9);
+        Check("black occluder leaks nothing", black.leaked + 1.0, 1.0, 1e-15);
+        if (!open.converged || !black.converged)
+        {
+            std::fprintf(stderr, "scattering_medium: the one-voxel solves did not converge\n");
+            failures++;
+        }
     }
 
     if (failures == 0)

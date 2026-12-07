@@ -136,9 +136,13 @@ def compare(name, got, want, tolerance, report):
     return ok
 
 
-def run(povray, work, pov):
+def run(povray, work, pov, keep_source=False):
+    """One render (no antialiasing) that dumps the field's grid; earlier dumps are removed first."""
+    for name in ("field-0.json", "field-0.bin", "field-0.phi", "field-0.ledger.json") + (() if keep_source else ("field-0.q",)):
+        if os.path.exists(os.path.join(work, name)):
+            os.remove(os.path.join(work, name))
     env = dict(os.environ, POV_SCATTERING_FIELD_DUMP=work)
-    log = subprocess.run(povray + ["+I" + pov, "+O" + pov[:-4] + ".png", "+W8", "+H8", "-D", "-P", "-GP"],
+    log = subprocess.run(povray + ["+I" + pov, "+O" + pov[:-4] + ".png", "+W8", "+H8", "-A", "-D", "-P", "-GP"],
                          env=env, capture_output=True, text=True, cwd=work)
     with open(pov[:-4] + ".log", "w") as f:
         f.write(log.stdout + log.stderr)
@@ -151,9 +155,6 @@ def solve_check(povray, work, pigment, translucency):
     """The engine's diffusion solve on its own grid (with an occluder) against field_solve.Field on the same grid."""
     pov = os.path.join(work, "core.pov")
     scene(pov, pigment, translucency, core=True)
-    for name in ("field-0.q", "field-0.phi"):
-        if os.path.exists(os.path.join(work, name)):
-            os.remove(os.path.join(work, name))
     run(povray, work, pov)
     grid = load(work)
     shape = grid["kind"].shape
@@ -168,7 +169,7 @@ def solve_check(povray, work, pigment, translucency):
         for c in range(3):
             Q[c, k, j, i] += power * (1.0 + 0.5 * c) / h ** 3
     Q.astype(np.float64).tofile(os.path.join(work, "field-0.q"))
-    run(povray, work, pov)
+    run(povray, work, pov, keep_source=True)
     grid = load(work)
     with open(os.path.join(work, "field-0.ledger.json")) as f:
         ledgers = json.load(f)
@@ -190,6 +191,7 @@ def solve_check(povray, work, pigment, translucency):
                  "absorbed": [ledgers[c]["absorbed"], ledger["absorbed"]],
                  "leaked": [ledgers[c]["leaked"], ledger["leaked"]],
                  "occluded": [ledgers[c]["occluded"], ledger["into_occluders"]]}
+        ok &= bool(np.all(np.isfinite(engine[m]))) and ledgers[c]["converged"] and ledger["converged"]
         ok &= entry["max_relative"] < 1e-5 and abs(ledgers[c]["imbalance"]) < 1e-7
         for key in ("absorbed", "leaked", "occluded"):
             ok &= abs(entry[key][0] / entry[key][1] - 1.0) < 1e-6 if entry[key][1] else entry[key][0] == 0.0
@@ -209,9 +211,6 @@ def main():
         solve_check(povray, work, pigment, translucency)
     pov = os.path.join(work, "pile.pov")
     geometry = scene(pov, pigment, translucency)
-    for name in ("field-0.q", "field-0.phi"):
-        if os.path.exists(os.path.join(work, name)):
-            os.remove(os.path.join(work, name))
     run(povray, work, pov)
     grid = load(work)
     report = {"flesh": flesh, "grid": grid["meta"]["size"], "voxel_mm": grid["meta"]["step_mm"]}
@@ -235,7 +234,8 @@ def main():
         for c in range(3):
             wall = hg.wall_response(material["sigma_s"][c], material["sigma_a"][c], t, eta=material["eta"], photons=40000, track=True)
             rule = hg.effective_medium(s, wall)
-            worst = max(worst, abs(grid["D"][c, k, j, i] / rule["D"] - 1), abs(grid["sigma_a"][c, k, j, i] / rule["sigma_a"] - 1))
+            errors = [abs(grid["D"][c, k, j, i] / rule["D"] - 1), abs(grid["sigma_a"][c, k, j, i] / rule["sigma_a"] - 1)]
+            worst = max([worst] + [e if np.isfinite(e) else np.inf for e in errors])
             if c == 0:
                 report.setdefault("voxels", []).append({"at": [int(i), int(j), int(k)], "thickness": t,
                                                         "D": [float(grid["D"][c, k, j, i]), rule["D"]],

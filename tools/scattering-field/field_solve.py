@@ -31,7 +31,7 @@ class Field:
         self.occluded = np.zeros_like(self.D)  # per volume: flux into occluders, per unit phi
         h2 = self.h * self.h
         rho = 0.0 if occluder_albedo is None else occluder_albedo
-        A_occ = (1.0 + rho) / max(1e-12, 1.0 - rho)
+        A_occ = np.inf if rho >= 1.0 else (1.0 + rho) / (1.0 - rho)
         for axis in range(3):
             a = np.moveaxis(self.D, axis, 0)
             lo, hi = a[:-1], a[1:]

@@ -51,7 +51,8 @@ enum class ScatteringModel { Auto, Diffusion, Ordinates };
 enum class ScatteringVoxel : std::uint8_t { Outside = 0, Medium = 1, Opaque = 2 };
 
 /// A field's built voxel grid: per voxel and colour channel, the averaged medium's diffusion coefficient (mm) and
-/// absorption (1/mm), or where opaque the occluder's albedo. Arrays run x fastest, then y, then z.
+/// absorption (1/mm); where a voxel is opaque, D is 0 and sigmaA holds the occluder's albedo instead. Arrays run x
+/// fastest, then y, then z.
 struct ScatteringFieldGrid final
 {
     static constexpr int kChannels = 3;
@@ -60,7 +61,7 @@ struct ScatteringFieldGrid final
     double stepMM = 0.0;                 ///< voxel edge, mm
     int size[3] = { 0, 0, 0 };
     std::vector<ScatteringVoxel> kind;
-    std::vector<float> D[kChannels], sigmaA[kChannels], albedo[kChannels];
+    std::vector<float> D[kChannels], sigmaA[kChannels];
 
     std::size_t Count() const { return std::size_t(size[0]) * size[1] * size[2]; }
     std::size_t Index(int i, int j, int k) const { return (std::size_t(k) * size[1] + j) * size[0] + i; }

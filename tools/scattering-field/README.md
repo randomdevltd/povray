@@ -103,6 +103,6 @@ Results (8 mm voxels, 2304 interior voxels compared):
 The flesh here is the renderer's (`SubsurfaceBoundary`'s albedo inversion), so the reaches differ from the table
 above, which inverts the classic dipole. Cost on this box at the default budget, 17,576 hollow bricks
 (26 x 26 x 26, one union), 120 x 71 x 120 voxels of 3.55 mm, 16 lines each: the build took 12.6 s on three
-cores (36 CPU-s; wall-clock and CPU time on this shared box are indicative only), keeps 36 MiB and raised the
+cores (36 CPU-s; wall-clock and CPU time on this shared box are indicative only), keeps 25 bytes a voxel (24 MiB) and raised the
 process's peak by 78 MB; the solve of a point source took 122 conjugate-gradient iterations (0.9 s a channel)
 for white ABS and 429 (3.2 s) for clear-ish flesh, with 63 MiB of scratch reused across channels.

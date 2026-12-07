@@ -315,19 +315,21 @@ private:
 /// in a chord in proportion to its length: m1 = sum(ov) / sum(ov / l), m2 = m1 sum(ov l) / sum(ov). Lengths in mm.
 struct ChordSums final
 {
-    float length = 0;     ///< line length inside
-    float solid = 0;      ///< of it, inside members
-    float opaque = 0;     ///< of it, inside objects that are not members (occluders)
-    float faces = 0;      ///< member faces crossed inside
-    float air = 0, airInverse = 0, airSquare = 0;     ///< air chords closed at both ends by a face: sum ov, ov / l, ov l
-    float open = 0, openInverse = 0, openSquare = 0;  ///< air chords that run out of the domain: the same
-    float flesh = 0, fleshInverse = 0;                ///< member chords closed at both ends: sum ov, ov / l
-
-    static constexpr int kCount = 12;
-    float* Data() { return &length; }
-    const float* Data() const { return &length; }
+    enum : int
+    {
+        kLength,        ///< line length inside
+        kSolid,         ///< of it, inside members
+        kOpaque,        ///< of it, inside objects that are not members (occluders)
+        kFaces,         ///< member faces crossed inside
+        kAir, kAirInverse, kAirSquare,    ///< air chords closed at both ends by a face: sum ov, ov / l, ov l
+        kOpen, kOpenInverse, kOpenSquare, ///< air chords that run out of the domain: the same
+        kFlesh, kFleshInverse,            ///< member chords closed at both ends: sum ov, ov / l
+        kCount
+    };
+    float v[kCount] = {};
+    float& operator[](int i) { return v[i]; }
+    float operator[](int i) const { return v[i]; }
 };
-static_assert(sizeof(ChordSums) == ChordSums::kCount * sizeof(float), "ChordSums is a plain array of its sums");
 
 /// The voxel's measured structure, from its sums.
 struct Structure final
@@ -342,26 +344,27 @@ struct Structure final
 
 inline Structure Measure(const ChordSums& s)
 {
+    using C = ChordSums;
     Structure m;
-    if (s.length > 0.0f)
+    if (s[C::kLength] > 0.0f)
     {
-        m.f = double(s.solid) / s.length;
-        m.opaque = double(s.opaque) / s.length;
-        m.surface = 2.0 * double(s.faces) / s.length;
+        m.f = double(s[C::kSolid]) / s[C::kLength];
+        m.opaque = double(s[C::kOpaque]) / s[C::kLength];
+        m.surface = 2.0 * double(s[C::kFaces]) / s[C::kLength];
     }
-    if ((s.air > 0.0f) && (s.airInverse > 0.0f))
+    if ((s[C::kAir] > 0.0f) && (s[C::kAirInverse] > 0.0f))
     {
         m.closed = true;
-        m.m1 = double(s.air) / s.airInverse;
-        m.m2 = m.m1 * double(s.airSquare) / s.air;
+        m.m1 = double(s[C::kAir]) / s[C::kAirInverse];
+        m.m2 = m.m1 * double(s[C::kAirSquare]) / s[C::kAir];
     }
-    else if ((s.open > 0.0f) && (s.openInverse > 0.0f))
+    else if ((s[C::kOpen] > 0.0f) && (s[C::kOpenInverse] > 0.0f))
     {
-        m.m1 = double(s.open) / s.openInverse;
-        m.m2 = m.m1 * double(s.openSquare) / s.open;
+        m.m1 = double(s[C::kOpen]) / s[C::kOpenInverse];
+        m.m2 = m.m1 * double(s[C::kOpenSquare]) / s[C::kOpen];
     }
-    if ((s.flesh > 0.0f) && (s.fleshInverse > 0.0f))
-        m.fleshChord = double(s.flesh) / s.fleshInverse;
+    if ((s[C::kFlesh] > 0.0f) && (s[C::kFleshInverse] > 0.0f))
+        m.fleshChord = double(s[C::kFlesh]) / s[C::kFleshInverse];
     return m;
 }
 

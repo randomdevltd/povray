@@ -63,6 +63,7 @@ inline double RobinConstant(double rho)
 struct Ledger final
 {
     double source = 0.0, absorbed = 0.0, leaked = 0.0, occluded = 0.0;
+    double trapped = 0.0; ///< source inside a region that neither absorbs nor lets light out, left out of the solve
     int iterations = 0;
     double residual = 0.0;
     bool converged = false;
@@ -161,6 +162,55 @@ public:
         medium.resize(count);
         for (std::size_t v = 0; v < count; v++)
             medium[v] = D[v] > 0.0f;
+        // a region of medium that neither absorbs nor lets light out (walled in white, lossless) has no steady
+        // state: it leaves the system, and a source inside it is reported as trapped
+        trapped.assign(count, 0);
+        std::vector<std::size_t> stack, region;
+        std::vector<std::uint8_t> seen(count, 0);
+        for (std::size_t start = 0; start < count; start++)
+        {
+            if (!medium[start] || seen[start])
+                continue;
+            bool loses = false;
+            region.clear();
+            stack.assign(1, start);
+            seen[start] = 1;
+            while (!stack.empty())
+            {
+                const std::size_t v = stack.back();
+                stack.pop_back();
+                region.push_back(v);
+                loses = loses || (sigma[v] > 0.0f) || (leak[v] > 0.0f) || (occluded[v] > 0.0f);
+                const int index[3] = { int(v % n[0]), int((v / n[0]) % n[1]), int(v / sz) };
+                for (int a = 0; a < 3; a++)
+                {
+                    if ((index[a] + 1 < n[a]) && (G[a][v] > 0.0f) && !seen[v + stride[a]])
+                    {
+                        seen[v + stride[a]] = 1;
+                        stack.push_back(v + stride[a]);
+                    }
+                    if ((index[a] > 0) && (G[a][v - stride[a]] > 0.0f) && !seen[v - stride[a]])
+                    {
+                        seen[v - stride[a]] = 1;
+                        stack.push_back(v - stride[a]);
+                    }
+                }
+            }
+            if (loses)
+                continue;
+            for (std::size_t v : region)
+            {
+                medium[v] = 0;
+                trapped[v] = 1;
+                diag[v] = 1.0;
+                for (int a = 0; a < 3; a++)
+                {
+                    G[a][v] = 0.0f;
+                    if (int((v / stride[a]) % n[a]) > 0)
+                        G[a][v - stride[a]] = 0.0f;
+                }
+            }
+        }
         phi.assign(count, 0.0);
         r.resize(count);
         p.resize(count);
@@ -184,12 +234,9 @@ public:
         const std::size_t count = Count();
         Ledger ledger;
         std::fill(phi.begin(), phi.end(), 0.0);
-        // r = Q on the medium, p = r / diag
         const double norm = std::sqrt(Reduce(forRange, [&](std::size_t v, double& a, double&)
         {
             const double s = medium[v] ? Q[v] : 0.0;
-            r[v] = s;
-            p[v] = s / diag[v];
             a += s * s;
         }).first);
         if (norm == 0.0)
@@ -197,42 +244,67 @@ public:
             ledger.converged = true;
             return Finish(Q, ledger, forRange);
         }
-        double rz = Reduce(forRange, [&](std::size_t v, double& a, double&) { a += r[v] * p[v]; }).first;
+        // conjugate gradients from the current phi; on apparent convergence the true residual Q - A phi decides,
+        // and a drifted recursive residual restarts from it
         int it = 0;
         double residual = 1.0;
-        for (it = 1; it <= maxIterations; it++)
+        for (int restart = 0; restart < 4; restart++)
         {
-            stop();
-            const double pAp = Reduce(forRange, [&](std::size_t v, double& a, double&)
+            double rz = Reduce(forRange, [&](std::size_t v, double& a, double&)
             {
-                const double y = Apply(v, p);
-                q[v] = y;
-                a += p[v] * y;
+                const double s = medium[v] ? Q[v] - Apply(v, phi) : 0.0;
+                r[v] = s;
+                p[v] = s / diag[v];
+                a += s * p[v];
             }).first;
-            if (!(pAp > 0.0))
-                break;
-            const double alpha = rz / pAp;
-            const auto sums = Reduce(forRange, [&](std::size_t v, double& a, double& b)
+            bool broke = false;
+            for (; it < maxIterations; )
             {
-                phi[v] += alpha * p[v];
-                r[v] -= alpha * q[v];
-                a += r[v] * r[v];
-                b += r[v] * r[v] / diag[v];
-            });
-            residual = std::sqrt(sums.first) / norm;
-            if (residual < tol)
-                break;
-            const double rzNew = sums.second, beta = rzNew / rz;
-            rz = rzNew;
-            forRange(count, [&](std::size_t begin, std::size_t end)
+                if (!(rz > 0.0) || !std::isfinite(rz))
+                    break;
+                stop();
+                it++;
+                const double pAp = Reduce(forRange, [&](std::size_t v, double& a, double&)
+                {
+                    const double y = Apply(v, p);
+                    q[v] = y;
+                    a += p[v] * y;
+                }).first;
+                if (!(pAp > 0.0) || !std::isfinite(pAp))
+                {
+                    broke = true;
+                    break;
+                }
+                const double alpha = rz / pAp;
+                const auto sums = Reduce(forRange, [&](std::size_t v, double& a, double& b)
+                {
+                    phi[v] += alpha * p[v];
+                    r[v] -= alpha * q[v];
+                    a += r[v] * r[v];
+                    b += r[v] * r[v] / diag[v];
+                });
+                residual = std::sqrt(sums.first) / norm;
+                if (residual < tol)
+                    break;
+                const double rzNew = sums.second, beta = rzNew / rz;
+                rz = rzNew;
+                forRange(count, [&](std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t v = begin; v < end; v++)
+                        p[v] = r[v] / diag[v] + beta * p[v];
+                });
+            }
+            residual = std::sqrt(Reduce(forRange, [&](std::size_t v, double& a, double&)
             {
-                for (std::size_t v = begin; v < end; v++)
-                    p[v] = r[v] / diag[v] + beta * p[v];
-            });
+                const double s = medium[v] ? Q[v] - Apply(v, phi) : 0.0;
+                a += s * s;
+            }).first) / norm;
+            if ((residual < tol) || broke || (it >= maxIterations))
+                break;
         }
-        ledger.iterations = std::min(it, maxIterations);
+        ledger.iterations = it;
         ledger.residual = residual;
-        ledger.converged = residual < tol;
+        ledger.converged = std::isfinite(residual) && (residual < tol);
         return Finish(Q, ledger, forRange);
     }
 
@@ -242,7 +314,7 @@ private:
     std::vector<float> G[3];  ///< conductance per volume to the + neighbour along each axis (0 unless both are medium)
     std::vector<float> sigma, leak, occluded; ///< per volume: absorption, flux out of open faces and into occluders per unit phi
     std::vector<double> diag;
-    std::vector<std::uint8_t> medium;
+    std::vector<std::uint8_t> medium, trapped;
     std::vector<double> phi, r, p, q, partial;
 
     double Apply(std::size_t v, const std::vector<double>& x) const
@@ -293,11 +365,18 @@ private:
         const double volume = h * h * h;
         const auto source = Reduce(forRange, [&](std::size_t v, double& a, double& b)
         {
+            if (trapped[v])
+                b += Q[v];
             if (!medium[v])
                 return;
             a += Q[v];
-            b += sigma[v] * phi[v];
         });
+        const auto kept = Reduce(forRange, [&](std::size_t v, double& a, double&)
+        {
+            if (medium[v])
+                a += sigma[v] * phi[v];
+        });
+        ledger.trapped = source.second * volume;
         const auto lost = Reduce(forRange, [&](std::size_t v, double& a, double& b)
         {
             if (!medium[v])
@@ -306,7 +385,7 @@ private:
             b += occluded[v] * phi[v];
         });
         ledger.source = source.first * volume;
-        ledger.absorbed = source.second * volume;
+        ledger.absorbed = kept.first * volume;
         ledger.leaked = lost.first * volume;
         ledger.occluded = lost.second * volume;
         return ledger;
