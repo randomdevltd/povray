@@ -941,6 +941,27 @@ bool SubsurfaceStore::ClosedMesh(const void *mesh, const std::function<bool()>& 
     return closedMeshes[mesh] = compute();
 }
 
+std::shared_ptr<const std::vector<std::uint32_t>> SubsurfaceStore::ReadPlaces(const SubsurfaceCellKey& read,
+                                                                               const std::function<std::vector<std::uint32_t>()>& compute)
+{
+    std::shared_ptr<ReadPlacesEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(readPlacesMutex);
+        std::shared_ptr<ReadPlacesEntry>& slot = readPlaces[read];
+        if (!slot)
+            slot = std::make_shared<ReadPlacesEntry>();
+        entry = slot;
+    }
+    // the first cell to ask makes them; the read's other cells wait for it here (an exception lets the next one try)
+    std::call_once(entry->once, [&]()
+    {
+        auto places = std::make_shared<const std::vector<std::uint32_t>>(compute());
+        ChargeMap(entry.get(), places->capacity() * sizeof(std::uint32_t));
+        entry->places = places;
+    });
+    return entry->places;
+}
+
 void SubsurfaceStore::CheckCap() const
 {
     size_t needed;

@@ -9345,9 +9345,47 @@ void Trace::TakeMapPoints(const SubsurfaceCloud& cloud, const SubsurfaceCellKey&
         }
         return true;
     };
-    // a point's draws are seeded by its place in the read: its index among the cell's points where the cell is the read's
-    // cube, as it always was, and its record's among all the read's records where the cube is cut into cells (the same
-    // place unless a record before it is dropped below)
+    // Whether a record makes a point: not on a part with no inside (a sheet, or a mesh without an inside_vector), which has
+    // nothing for light to diffuse through, nor inside the body.
+    const auto place = [&](const surface_map::Map::Part& part, const surface_map::Record& record, std::uint32_t kept)
+    {
+        ConstObjectPtr leaf = cloud.object->Surface_Leaf(record.leaf);
+        const Mesh *mesh = dynamic_cast<const Mesh*>(leaf);
+        if ((cloud.parts->sheets.count(leaf) != 0) || ((mesh != nullptr) && !mesh->has_inside_vector))
+            return kSubsurfaceSheetPlace;
+        if (!MapPointOnSurface(cloud.object, *cloud.map, leaf, cloud.map->Position(part, record), cloud.map->Normal(record)))
+            return kSubsurfaceInsidePlace;
+        return kept;
+    };
+    // A point's draws are seeded by its place among the points of the read (SubsurfaceCell::MapRef::draw), the index it had
+    // when the read's cube was one cell. A cell cut from the cube takes its points' places from the whole read's, which the
+    // first of its cells to need them makes and shares with the others.
+    std::shared_ptr<const std::vector<std::uint32_t>> places;
+    if (shift > 0)
+    {
+        SubsurfaceCellKey readKey;
+        readKey.object = key.object;
+        readKey.sizeLevel = cloud.readLevel;
+        readKey.x = cube[X];
+        readKey.y = cube[Y];
+        readKey.z = cube[Z];
+        readKey.depthLevel = key.depthLevel;
+        readKey.readLevel = cloud.readLevel;
+        places = threadData->subsurfaceCache->ReadPlaces(readKey, [&]()
+        {
+            std::vector<std::uint32_t> all;
+            std::uint32_t kept = 0;
+            for (const surface_map::Map::Part& part : read->parts)
+                for (const surface_map::Map::Chunk *chunk : part.chunks)
+                    for (const surface_map::Record& record : chunk->records)
+                    {
+                        all.push_back(place(part, record, kept));
+                        if (all.back() == kept)
+                            kept++;
+                    }
+            return all;
+        });
+    }
     std::uint32_t ordinal = 0;
     for (std::uint32_t p = 0; p < read->parts.size(); p++)
     {
@@ -9360,23 +9398,22 @@ void Trace::TakeMapPoints(const SubsurfaceCloud& cloud, const SubsurfaceCellKey&
                 const surface_map::Record& record = chunk->records[i];
                 if (!inCell(surface_map::Map::Position(part, record)))
                     continue;
-                // the record's leaf on this copy; a part with no inside (a sheet, or a mesh without an inside_vector) has nothing
-                // for light to diffuse through
-                ConstObjectPtr leaf = cloud.object->Surface_Leaf(record.leaf);
-                const Mesh *mesh = dynamic_cast<const Mesh*>(leaf);
-                if ((cloud.parts->sheets.count(leaf) != 0) || ((mesh != nullptr) && !mesh->has_inside_vector))
+                const std::uint32_t draw = places ? (*places)[ordinal] : place(part, record, std::uint32_t(row.size()));
+                if (draw == kSubsurfaceSheetPlace)
                 {
                     threadData->Stats()[Subsurface_Cloud_Dropped_Sheet]++;
                     continue;
                 }
-                SubsurfacePoint point;
-                point.position = cloud.map->Position(part, record);
-                const Vector3d normal = cloud.map->Normal(record);
-                if (!MapPointOnSurface(cloud.object, *cloud.map, leaf, point.position, normal))
+                if (draw == kSubsurfaceInsidePlace)
                 {
                     threadData->Stats()[Subsurface_Cloud_Dropped_Inside]++;
                     continue;
                 }
+                // the record's leaf on this copy
+                ConstObjectPtr leaf = cloud.object->Surface_Leaf(record.leaf);
+                SubsurfacePoint point;
+                point.position = cloud.map->Position(part, record);
+                const Vector3d normal = cloud.map->Normal(record);
                 for (int k = 0; k < 3; k++)
                 {
                     point.normal[k] = float(normal[k]);
@@ -9389,7 +9426,7 @@ void Trace::TakeMapPoints(const SubsurfaceCloud& cloud, const SubsurfaceCellKey&
                 point.axis = 0;
                 point.taps = 0;
                 row.push_back(point);
-                cell.mapRefs.push_back({p, c, i, (shift > 0) ? ordinal : std::uint32_t(row.size() - 1)});
+                cell.mapRefs.push_back({p, c, i, draw});
             }
         }
     }
