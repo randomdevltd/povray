@@ -370,7 +370,7 @@ size_t SubsurfaceCellKeyHash::operator()(const SubsurfaceCellKey& k) const
 {
     size_t h = std::hash<const void*>()(k.object) ^
                (std::hash<size_t>()(k.preparedSetId) * 65599u) ^ std::hash<double>()(k.lightSamples);
-    for (std::int64_t v : { std::int64_t(k.sizeLevel), k.x, k.y, k.z, std::int64_t(k.radiosity), std::int64_t(k.photons), std::int64_t(k.depthLevel), std::int64_t(k.readLevel), std::int64_t(k.normals),
+    for (std::int64_t v : { std::int64_t(k.sizeLevel), k.x, k.y, k.z, std::int64_t(k.radiosity), std::int64_t(k.photons), std::int64_t(k.depthLevel), std::int64_t(k.reachLevel), std::int64_t(k.normals),
                             std::int64_t(k.camera), std::int64_t(k.view), std::int64_t(k.photonShot), std::int64_t(k.lights) })
         h = h * 1000003u ^ std::hash<std::int64_t>()(v);
     return h;
@@ -953,12 +953,10 @@ std::shared_ptr<const std::vector<std::uint32_t>> SubsurfaceStore::ReadPlaces(co
         entry = slot;
     }
     // the first cell to ask makes them; the read's other cells wait for it here (an exception lets the next one try)
-    std::call_once(entry->once, [&]()
-    {
-        auto places = std::make_shared<const std::vector<std::uint32_t>>(compute());
-        ChargeMap(entry.get(), places->capacity() * sizeof(std::uint32_t));
-        entry->places = places;
-    });
+    std::call_once(entry->once, [&]() { entry->places = std::make_shared<const std::vector<std::uint32_t>>(compute()); });
+    // counted once the vector is kept, so a cap it passes leaves no bytes counted for a vector that is gone; every caller
+    // checks, the first counting it
+    ChargeMap(entry.get(), entry->places->capacity() * sizeof(std::uint32_t));
     return entry->places;
 }
 

@@ -289,13 +289,13 @@ struct SubsurfaceCellKey final
     std::uint64_t camera = 0, view = 0, photonShot = 0;
     /// the lights its object's parts receive (their lit_by_tags queries resolved in its view), as a hash of their indices
     std::uint64_t lights = 0;
-    /// on a surface map: the level of the cube whose map read the cell takes its points from (after the fields the
-    /// gathers give in order)
-    int readLevel = 0;
+    /// on a surface map: the level of the cube as wide as the reach, which sets the cube whose map read the cell takes its
+    /// points from and seeds their draws (after the fields the gathers give in order)
+    int reachLevel = 0;
     bool operator==(const SubsurfaceCellKey& o) const
     {
         return object == o.object && sizeLevel == o.sizeLevel && x == o.x && y == o.y && z == o.z && radiosity == o.radiosity &&
-               photons == o.photons && preparedSetId == o.preparedSetId && depthLevel == o.depthLevel && readLevel == o.readLevel && lightSamples == o.lightSamples && normals == o.normals &&
+               photons == o.photons && preparedSetId == o.preparedSetId && depthLevel == o.depthLevel && reachLevel == o.reachLevel && lightSamples == o.lightSamples && normals == o.normals &&
                camera == o.camera && view == o.view && photonShot == o.photonShot && lights == o.lights;
     }
 };

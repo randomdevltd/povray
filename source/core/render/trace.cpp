@@ -8870,9 +8870,10 @@ static SubsurfaceCellKey CloudDrawKey(int litLevel, int reachLevel, SubsurfaceCe
     const int shift = litLevel - reachLevel;
     if (shift > 0)
     {
-        key.x >>= shift;
-        key.y >>= shift;
-        key.z >>= shift;
+        // a reach wider than the frame by far: its cube is the frame's, at 0
+        key.x = (shift < 62) ? (key.x >> shift) : 0;
+        key.y = (shift < 62) ? (key.y >> shift) : 0;
+        key.z = (shift < 62) ? (key.z >> shift) : 0;
         key.sizeLevel += shift;
     }
     return key;
@@ -9363,14 +9364,13 @@ void Trace::TakeMapPoints(const SubsurfaceCloud& cloud, const SubsurfaceCellKey&
     std::shared_ptr<const std::vector<std::uint32_t>> places;
     if (shift > 0)
     {
-        SubsurfaceCellKey readKey;
+        SubsurfaceCellKey readKey{};
         readKey.object = key.object;
         readKey.sizeLevel = cloud.readLevel;
         readKey.x = cube[X];
         readKey.y = cube[Y];
         readKey.z = cube[Z];
         readKey.depthLevel = key.depthLevel;
-        readKey.readLevel = cloud.readLevel;
         places = threadData->subsurfaceCache->ReadPlaces(readKey, [&]()
         {
             std::vector<std::uint32_t> all;
@@ -9486,8 +9486,8 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
     } clock{threadData->Stats(), started};
     int stride = cell.lights * MathColour::channels;
     int first = job * kCloudLightBatch, last = min(int(cell.points.size()), first + kCloudLightBatch);
-    // a point's shadows read the photon targets as its body receives them, whichever worker lights it and whatever
-    // receiver that worker shaded last, so the flag is set whether or not the cloud gathers photons
+    // a point's shadows read the photon targets as its own part receives them, whichever worker lights it and whatever
+    // receiver that worker shaded last, so the flag is set for each point whether or not the cloud gathers photons
     SubsurfacePhotonReceiver receiverState(threadData->litObjectIgnoresPhotons, cloud.object, true);
     PhotonGatherer *gatherer = nullptr;
     if (key.photons)
@@ -9501,7 +9501,7 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
     if (!cell.mapRefs.empty())
         RebuildMapHits(cloud, cell, first, last, hits);
     ssltEntryFlesh.clear();
-    const SubsurfaceCellKey drawKey = cell.mapRefs.empty() ? key : CloudDrawKey(cloud.litLevel, cloud.reachLevel, key);
+    const SubsurfaceCellKey drawKey = cell.mapRefs.empty() ? key : CloudDrawKey(cloud.litLevel, key.reachLevel, key);
     for (int k = first; k < last; k++)
     {
         // A point's area shift is drawn where its run's splitmix sequence puts it, whichever job lights it.
@@ -9513,6 +9513,8 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
         Vector2d areaShift(CloudRandom(state), CloudRandom(state));
         const std::vector<char>& uses = cloud.parts->sets[min(size_t(point.id / 2), cloud.parts->sets.size() - 1)];
         bool collects = (point.id % 2 != 0);
+        if (!cell.mapRefs.empty())
+            threadData->litObjectIgnoresPhotons = !collects;
         // the layer whose flesh the light entering here looks up is the point's own part's, whichever part is shaded
         const TEXTURE *layer = cell.layers.empty() ? nullptr : static_cast<const TEXTURE*>(cell.layers[k]);
         std::vector<Vector3d>& taps = ssltScratchTaps;
@@ -10426,7 +10428,7 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
         SubsurfaceCellKey key = { cloud.object, cloud.sizeLevel, std::int64_t(cx), std::int64_t(cy), std::int64_t(cz), cloud.photons,
                                   cloud.radiosity, cloud.preparedSetId, cloud.depthLevel, cloud.flesh->finish->LightSamples, qualityFlags.normals };
         key.lights = cloud.parts->lightsKey;
-        key.readLevel = cloud.map ? cloud.readLevel : 0;
+        key.reachLevel = cloud.map ? cloud.reachLevel : 0;
         // what of the view the cell depends on: the camera off the map, the radiosity cache, the photon maps
         key.camera = cloud.map ? 0 : ssltCameraId;
         key.view = cloud.radiosity ? threadData->subsurfaceCache->View() : 0;
