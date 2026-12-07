@@ -118,9 +118,13 @@ struct ScatteringFieldSettings final
     ~ScatteringFieldSettings();
 };
 
-/// Builds every field's grid in each prepared set (splat, sources, medium, solve); POV_SCATTERING_FIELD_DUMP names a
-/// directory for tools/scattering-field/engine_check.py.
+/// Builds every field's grid in each prepared set (splat, sources, medium, solve); SceneData::scatteringFieldDump
+/// (Scattering_Field_Dump) names a directory for tools/scattering-field/engine_check.py.
 void PrepareScatteringFields(TraceThreadData *td, const std::function<void()>& cooperate);
+
+/// Whether a part is a member of a field that carries light in this prepared set: its method 2 then leaves out the light
+/// that crosses the part to its far side, which the field carries (it took that share of the entering light as its source).
+bool ScatteringFieldMember(const SceneData& scene, ConstObjectPtr part, PreparedSetId set);
 
 /// The light a scattering field gives off through a member's surface at `point`, facing `normal`, in a view of this
 /// prepared set; false where the object is no field's member.

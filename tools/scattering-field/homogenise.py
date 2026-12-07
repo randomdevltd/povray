@@ -169,12 +169,14 @@ def splat(geometry, lines=1500, length=640.0, step=0.02, seed=2, origin=None, ex
             "air_m1_cauchy": 4.0 * (1.0 - f) / S_v}
 
 
-def wall_response(sigma_s, sigma_a, thickness, eta=1.5, photons=400000, seed=1, track=False):
-    """Diffuse-incidence response of one flat wall: specular, diffuse reflection, transmission, absorption.
+def wall_response(sigma_s, sigma_a, thickness, eta=1.5, photons=400000, seed=1, track=False, collimated=False):
+    """Diffuse-incidence (or with collimated, normal-incidence) response of one flat wall: specular, diffuse
+    reflection, transmission, absorption.
 
     track=True takes the absorption as sigma_a times the path walked inside (the renderer's estimate: the same
     expectation as counting absorbed photons, with far less noise in clear flesh, which absorbs little)."""
-    r = run_mc(mode="wall", thickness=thickness, sigma_s=sigma_s, sigma_a=sigma_a, eta=eta, photons=photons, seed=seed)
+    r = run_mc(mode="wall", thickness=thickness, sigma_s=sigma_s, sigma_a=sigma_a, eta=eta, photons=photons, seed=seed,
+               collimated=int(collimated))
     return {"R_F": r["specular"], "R_d": r["reflected"] - r["specular"], "T": r["transmitted"],
             "A": r["absorbed_track"] if track else r["absorbed"],
             "rho2": r["rho2"], "cos_r": r["cos_r"], "cos_t": r["cos_t"], "cos_s": r["cos_s"], "thickness": thickness}

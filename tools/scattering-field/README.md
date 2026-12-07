@@ -75,8 +75,10 @@ the renderer traces directly.
 ## The renderer against this proof
 
 `engine_check.py` builds the same running-bond pile as a scene (10 x 12 x 10 hollow bricks, 8 mm voxels, 16 splat
-lines per voxel), runs the renderer with `POV_SCATTERING_FIELD_DUMP=<dir>` so it writes its voxel grid there, and
-compares (`engine_check.py "<povray command>" <dir> white|translucent|clear [solve]`):
+lines per voxel), runs the renderer with the option `Scattering_Field_Dump=<dir>` (the environment variable
+`POV_SCATTERING_FIELD_DUMP` when the option is not given) so it writes its voxel grid there, and compares
+(`engine_check.py "<povray command>" <dir> white|translucent|clear [solve|couple]`; the command may be the render
+queue's `rq run --purpose "..." --rw <dir> --build <name> --`, which sees the directory under the same path):
 
 - the splat: the renderer's lines over the pile's interior voxels against `splat` over the periodic tile;
 - the averaged medium of sample voxels against `effective_medium` on their own pooled measurements;
@@ -114,9 +116,19 @@ Each splat line, where it crosses a member face out of air, asks the renderer's 
 light arriving there (shadows, Fresnel transmission, the lights the render selects on that part and finish). A
 voxel's face area per volume is 2 (sum of w) / (samples h) by the Cauchy formula over its weighted lines, so the
 light entering over that area is 2 (sum of w E) / (samples h). Only the share that crosses the member's wall is
-carried (the wall response's transmission given entry, `T / (1 - specular)`); what is turned back near the lit
-face is the member's own subsurface look, which method 2's thin-layer shading already draws. `couple` mode of
-`engine_check.py` checks the entering light against an independent ray cast over the same faces.
+carried (the wall response's transmission given entry, `T / (1 - specular)`), and it is placed where that line
+leaves the member (its far face along the line), since that is where the light that crosses the member comes out: a
+source left at the lit face would let half of it diffuse straight back out there. What is turned back near the lit
+face is the member's own subsurface look, which method 2's thin-layer shading already draws; for a field's member
+method 2 leaves out its light through to the far side (the multipole's far-face part and the points more than half
+the part's depth below the exit point), which the field now carries alone. `couple` mode of `engine_check.py` checks
+the entering light against an independent ray cast over the same faces; `slab` mode checks a lone back-lit slab's
+energy and its two faces against the proof's wall response.
+
+Closed occluders: medium that light cannot reach without crossing an occluder face (the hollow inside a shell core)
+is made opaque. Voxel centres are linked to their face neighbours unless the segment between them meets an occluder,
+and medium no chain of links joins to a voxel where light enters a member is closed off, so a shell thinner than a
+voxel no longer leaks the averaged medium into its inside.
 
 ## The light handed back
 

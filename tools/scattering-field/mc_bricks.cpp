@@ -292,8 +292,8 @@ static int Walk(const Pile& p, State& s, Rng& rng, Tally& t, const Binner& bin, 
 // with far less noise where little is absorbed
 struct Response { double specular, diffuse, transmitted, absorbed, rho2, cosR, cosT, cosS, unfinished, absorbedTrack; };
 
-// Diffuse-incidence response of one flat wall of the pile's flesh, by the same walk.
-static Response WallResponse(const Pile& like, double thickness, long photons, uint64_t seed)
+// Diffuse-incidence response of one flat wall of the pile's flesh, by the same walk; normal incidence with collimated.
+static Response WallResponse(const Pile& like, double thickness, long photons, uint64_t seed, bool collimated = false)
 {
     Pile w;
     w.eta = like.eta; w.sigmaS = like.sigmaS; w.sigmaA = like.sigmaA;
@@ -309,7 +309,7 @@ static Response WallResponse(const Pile& like, double thickness, long photons, u
     for (long k = 0; k < photons; k++)
     {
         Rng rng(seed * 1000003ull + (uint64_t)k);
-        double mu = std::sqrt(rng()), phi = 2.0 * M_PI * rng(), sn = std::sqrt(1.0 - mu * mu);
+        double mu = collimated ? 1.0 : std::sqrt(rng()), phi = 2.0 * M_PI * rng(), sn = std::sqrt(1.0 - mu * mu);
         double dir[3] = { sn * std::cos(phi), -mu, sn * std::sin(phi) };
         double cost, R = Fresnel(mu, 1.0, w.eta, cost);
         if (rng() < R) { r.specular += 1; r.cosS += 1.0 - 2.0 * mu * mu; continue; }
@@ -361,7 +361,7 @@ int main(int argc, char** argv)
     double pitchX = num("pitch_x", 16.0), pitchY = num("pitch_y", 9.6);
     if (mode == "wall")
     {
-        Response r = WallResponse(p, num("thickness", wall), photons, seed);
+        Response r = WallResponse(p, num("thickness", wall), photons, seed, num("collimated", 0) != 0.0);
         std::printf("{\"specular\": %.6g, \"reflected\": %.6g, \"transmitted\": %.6g, \"absorbed\": %.6g, \"rho2\": %.6g, "
                     "\"cos_r\": %.6g, \"cos_t\": %.6g, \"cos_s\": %.6g, \"unfinished\": %.6g, \"absorbed_track\": %.6g}\n",
                     r.specular, r.specular + r.diffuse, r.transmitted, r.absorbed, r.rho2, r.cosR, r.cosT, r.cosS, r.unfinished / photons,

@@ -1,7 +1,7 @@
 """The engine's scattering field against this proof, on the same pile.
 
 Writes a running-bond pile of hollow bricks (homogenise.BrickGeometry's shells) as a scene with one scattering_field,
-runs the renderer with POV_SCATTERING_FIELD_DUMP so it writes its voxel grid, and compares:
+runs the renderer with Scattering_Field_Dump=<dir> so it writes its voxel grid there, and compares:
 
 - the splat: the structure the engine's lines measured over the pile's interior voxels against homogenise.splat over
   the same pile's periodic tile (member fraction, face area per volume, air chord moments, member chord);
@@ -9,9 +9,9 @@ runs the renderer with POV_SCATTERING_FIELD_DUMP so it writes its voxel grid, an
   voxels' own pooled measurements, with the wall walked at their exact thickness;
 - (stage 4) the solved field: given a source file, the engine's fluence against field_solve.Field on the engine's grid.
 
-Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear] [solve|couple]
-The povray command may be several words (a container run); the scene and dump live in the work dir, which the command
-must see under the same path. Prints a JSON report and exits 1 when a comparison is out of tolerance.
+Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear|snow] [solve|couple|slab]
+The povray command may be several words (a container run, or the render queue's `rq run --purpose "..." --rw <work dir>
+--build <name> --`); the scene and dump live in the work dir, which the command must see under the same path. Prints a JSON report and exits 1 when a comparison is out of tolerance.
 """
 import json
 import math
@@ -25,7 +25,7 @@ import numpy as np
 import field_solve as fs
 import homogenise as hg
 
-FLESH = {"white": (0.81, 0.1), "translucent": (0.81, 1.0), "clear": (0.90, 2.0)}
+FLESH = {"white": (0.81, 0.1), "translucent": (0.81, 1.0), "clear": (0.90, 2.0), "snow": (0.9, 4.0)}
 NB, LAYERS = 10, 12           # bricks across and layers: the pile is 160 x 115 x 160 mm
 RESOLUTION = 8.0              # mm
 SAMPLES = 16
@@ -142,9 +142,9 @@ def run(povray, work, pov, keep_source=False):
             (() if keep_source else ("field-0.q", "field-0.probe")):
         if os.path.exists(os.path.join(work, name)):
             os.remove(os.path.join(work, name))
-    env = dict(os.environ, POV_SCATTERING_FIELD_DUMP=work)
-    log = subprocess.run(povray + ["+I" + pov, "+O" + pov[:-4] + ".png", "+W8", "+H8", "-A", "-D", "-P", "-GP"],
-                         env=env, capture_output=True, text=True, cwd=work)
+    # the option, not the environment, so the command may be a render queue's (rq run --rw <work dir> -- ...)
+    log = subprocess.run(povray + ["+I" + pov, "+O" + os.path.basename(pov)[:-4] + ".png", "+W8", "+H8", "-A", "-D", "-P", "-GP",
+                                   "Scattering_Field_Dump=" + work], capture_output=True, text=True, cwd=work)
     with open(pov[:-4] + ".log", "w") as f:
         f.write(log.stdout + log.stderr)
     if log.returncode != 0:
@@ -455,6 +455,86 @@ def couple_check(povray, work, pigment, translucency):
     sys.exit(0 if ok else 1)
 
 
+SLAB = (12.0, 160.0, 2.0)  # a lone slab's thickness and width, and the field's voxel edge, mm
+
+
+def slab_check(povray, work, pigment, translucency):
+    """A lone slab lit from behind at normal incidence: the light its two faces give off, without and with a field,
+    against the proof's wall response at the same incidence, and the field's energy ledger.
+
+    A field takes as its source the share of the entering light that crosses the member, so the member's method 2 must
+    leave that share out; were both to draw it, the faces would give off more than entered (less absorption). The faces
+    are seen square on by orthographic cameras over the slab's middle, in linear 16-bit output: for light of colour 1 a
+    pixel reads the share of the entering light a Lambertian face gives off there."""
+    width, voxel = SLAB[1], SLAB[2]
+    w = SLAB[0]
+    pov = os.path.join(work, "slab.pov")
+    lines = ["#version 3.8;",
+             "#ifndef (Field) #declare Field = 1; #end",
+             "#ifndef (View) #declare View = 0; #end",
+             "global_settings { assumed_gamma 1 mm_per_unit 1 subsurface { method 2 } }",
+             "background { rgb 0 }",
+             # View 0 looks at the far (shaded) face, 1 at the lit one; both square on over the slab's middle
+             "camera { orthographic location <0, 0, (View = 0 ? -100 : 100)> look_at <0, 0, 0> right x * 40 up y * 40 }",
+             "light_source { <0, 0, 1000> rgb 1 parallel point_at <0, 0, 0> }",
+             "box { <%g, %g, %g>, <%g, %g, %g> texture { pigment { rgb %g } finish { diffuse 1 ambient 0 emission 0 "
+             "subsurface { translucency %g } } } interior { ior 1.5 } }" % (-width / 2, -width / 2, -w / 2, width / 2, width / 2,
+                                                                             w / 2, pigment, translucency),
+             "#if (Field)",
+             "scattering_field { \"slab\" domain { box { <%g, %g, %g>, <%g, %g, %g> } } resolution %g samples %d }" % (
+                 -width / 2 - 0.5, -width / 2 - 0.5, -w / 2 - 0.5, width / 2 + 0.5, width / 2 + 0.5, w / 2 + 0.5, voxel, SAMPLES),
+             "#end"]
+    with open(pov, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    from PIL import Image
+    faces = {}
+    for field in (0, 1):
+        for view in (0, 1):
+            name = "slab-f%d-v%d" % (field, view)
+            for old in ("field-0.json", "field-0.bin", "field-0.ledger.json", "field-0.src", "field-0.phi"):
+                if os.path.exists(os.path.join(work, old)):
+                    os.remove(os.path.join(work, old))
+            log = subprocess.run(povray + ["+I" + pov, "+O" + name + ".png", "+W48", "+H48", "-A", "-D", "-P", "+FN16",
+                                           "File_Gamma=1.0", "Declare=Field=%d" % field, "Declare=View=%d" % view,
+                                           "Scattering_Field_Dump=" + work], capture_output=True, text=True, cwd=work)
+            with open(os.path.join(work, name + ".log"), "w") as f:
+                f.write(log.stdout + log.stderr)
+            if log.returncode != 0:
+                print(log.stdout[-3000:] + log.stderr[-3000:])
+                sys.exit(2)
+            image = np.asarray(Image.open(os.path.join(work, name + ".png"))).astype(float) / 65535.0
+            faces[(field, view)] = image[..., :3].reshape(-1, 3).mean(axis=0)
+            if field == 1 and view == 0:
+                with open(os.path.join(work, "field-0.ledger.json")) as f:
+                    ledgers = json.load(f)
+                grid = load(work)
+    material = [m for m in grid["meta"]["materials"] if m["member"]][0]
+    sigma_s, sigma_a, eta = material["sigma_s"][0], material["sigma_a"][0], material["eta"]
+    normal = hg.wall_response(sigma_s, sigma_a, w, eta=eta, photons=400000, collimated=True, track=True)
+    diffuse = hg.wall_response(sigma_s, sigma_a, w, eta=eta, photons=400000, track=True)
+    report = {"flesh": [pigment, translucency], "slab_mm": w, "voxel_mm": voxel, "grid": grid["meta"]["size"],
+              "proof_normal_incidence": {k: normal[k] for k in ("R_F", "R_d", "T", "A")},
+              "proof_diffuse_incidence": {k: diffuse[k] for k in ("R_F", "R_d", "T", "A")}}
+    lum = lambda c: float(c[0])
+    far0, lit0, far1, lit1 = (lum(faces[k]) for k in ((0, 0), (0, 1), (1, 0), (1, 1)))
+    report["no_field"] = {"far": far0, "lit": lit0, "given_off": far0 + lit0}
+    report["field"] = {"far": far1, "lit": lit1, "given_off": far1 + lit1}
+    ledger = ledgers[0]
+    report["ledger"] = {k: ledger[k] for k in ("entering", "carried", "source", "absorbed", "leaked", "occluded", "imbalance")}
+    report["carried_share"] = ledger["carried"] / ledger["entering"]
+    ok = abs(ledger["imbalance"]) < 1e-7
+    # the field takes the wall's transmission given entry (diffuse incidence, as its wall table walks it)
+    ok &= compare("carried share against the proof's T / (1 - R_F)", report["carried_share"],
+                  diffuse["T"] / (1.0 - diffuse["R_F"]), 0.05, report)
+    # what the faces give off, against what enters and is not absorbed (the proof's R_d + T at normal incidence)
+    ok &= compare("no field: faces give off R_d + T", far0 + lit0, normal["R_d"] + normal["T"], 0.15, report)
+    ok &= compare("field: faces give off R_d + T", far1 + lit1, normal["R_d"] + normal["T"], 0.15, report)
+    ok &= compare("field: far face gives off T", far1, normal["T"], 0.30, report)
+    report["ok"] = bool(ok)
+    print(json.dumps(report, indent=1))
+    sys.exit(0 if ok else 1)
+
+
 def main():
     povray = shlex.split(sys.argv[1])
     work = os.path.abspath(sys.argv[2])
@@ -465,6 +545,8 @@ def main():
         solve_check(povray, work, pigment, translucency)
     if len(sys.argv) > 4 and sys.argv[4] == "couple":
         couple_check(povray, work, pigment, translucency)
+    if len(sys.argv) > 4 and sys.argv[4] == "slab":
+        slab_check(povray, work, pigment, translucency)
     pov = os.path.join(work, "pile.pov")
     geometry = scene(pov, pigment, translucency)
     run(povray, work, pov)

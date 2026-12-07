@@ -260,6 +260,7 @@ struct ProcessOptions::INI_Parser_Table RenderOptions_INI_Table[] =
 
     { "Sampling_Method",     kPOVAttrib_SamplingMethod,     kPOVMSType_Int },
     { "Save_Caches",         kPOVAttrib_SaveCaches,         kPOVMSType_Bool },
+    { "Scattering_Field_Dump", kPOVAttrib_ScatteringFieldDump, kPOVMSType_UCS2String },
     { "Snapshot_File",       kPOVAttrib_SnapshotFile,       kPOVMSType_UCS2String },
     { "Snapshot_From",       kPOVAttrib_SnapshotFrom,       kPOVMSType_UCS2String },
     { "Snapshot_Interval",   kPOVAttrib_SnapshotInterval,   kPOVMSType_Int },
