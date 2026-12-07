@@ -744,7 +744,7 @@ private:
         bool diagonal = true;
         for (int i = 0; i < 3; ++i)
             for (int j = i + 1; j < 3; ++j)
-                diagonal = diagonal && (std::fabs(g[i][j]) <= std::numeric_limits<double>::epsilon() * std::sqrt(std::fabs(g[i][i]) * std::fabs(g[j][j])));
+                diagonal = diagonal && (std::fabs(g[i][j]) <= (std::numeric_limits<double>::epsilon() * std::sqrt(std::fabs(g[i][i]))) * std::sqrt(std::fabs(g[j][j])));
         if (diagonal)
         {
             if (shortest != nullptr) *shortest = std::sqrt(std::min({g[0][0], g[1][1], g[2][2]}));
