@@ -8806,6 +8806,9 @@ static const double kCloudFinest = 1.0 / 1024.0;
 static const double kCloudOblique = 1.0 / 4.0;
 // Lines across an object's longest side at least, so that one small beside a long diffusion reach is not left a few points.
 static const double kCloudObjectLines = 32.0;
+// On the map: lit cells are this many levels finer than the reach, and at least 2^kCloudLitCellLevels point spacings across.
+static const int kCloudLitCellSplit = 2;
+static const int kCloudLitCellLevels = 4;
 
 // A cell's step between points on surfaces facing each axis, and the rule that set the finest; floored when the finest
 // floor overrode a step capped by depth.
@@ -10128,24 +10131,31 @@ bool Trace::OpenSubsurfaceCloud(const Intersection& out, const Ray& eye, const S
         cloud.depthLevel = cloud.parts->depthLevel;
         cloud.spacing = cloud.parts->spacing;
         cloud.unserved = kUnservedReach;
-        // The lit cell is the map's cube at the finest level, from the points' up, at whose side every channel's profile has
-        // fallen to float precision of its value at the exit point; its side is the reach.
+        // The reach is the side of the map's cube at the finest level, from the points' up, at which every channel's
+        // profile has fallen to single-float precision of its value at the exit point: a gather reads every point within it,
+        // and a point beyond could not change a float sum.
         const double fraction = double(std::numeric_limits<float>::epsilon());
         const PreciseMathColour peak = profile.Rd(0.0);
-        for (cloud.litLevel = cloud.depthLevel; ; cloud.litLevel--)
+        int reachLevel = cloud.depthLevel;
+        for (; ; reachLevel--)
         {
-            const PreciseMathColour rd = profile.Rd(Sqr((*cloud.map)->Spacing(cloud.litLevel) * cloud.map->Squeeze() * mm));
+            const PreciseMathColour rd = profile.Rd(Sqr((*cloud.map)->Spacing(reachLevel) * cloud.map->Squeeze() * mm));
             bool within = true;
             for (int j = 0; j < MathColour::channels; j++)
                 within = within && !(rd[j] > fraction * peak[j]);
             if (within)
                 break;
         }
-        cloud.size = (*cloud.map)->Spacing(cloud.litLevel);
-        cloud.origin = (*cloud.map)->Origin();
-        cloud.reach = cloud.size * cloud.map->Squeeze() * mm;
+        cloud.reach = (*cloud.map)->Spacing(reachLevel) * cloud.map->Squeeze() * mm;
         if (!std::isfinite(cloud.reach))
             return false;
+        // The lit cells, the units the cloud is built and lit in, are cubes a quarter of the reach (two levels finer), so a
+        // pixel waits only for the cells about its reach and threads build and light many cells side by side; and no wider
+        // than a quarter of the map's frame, so no cell holds a large share of a body. They stay 2^kCloudLitCellLevels (16) point
+        // spacings across at least, so that a cell's points outweigh its own costs, and never wider than the reach.
+        cloud.litLevel = max(reachLevel, min(max(reachLevel + kCloudLitCellSplit, kCloudLitCellSplit), cloud.depthLevel - kCloudLitCellLevels));
+        cloud.size = (*cloud.map)->Spacing(cloud.litLevel);
+        cloud.origin = (*cloud.map)->Origin();
         cloud.sizeLevel = ilogb(cloud.size);
         cloud.footprint = 0.0;
         cloud.local = false;
@@ -10249,7 +10259,8 @@ bool Trace::OpenSubsurfaceCloud(const Intersection& out, const Ray& eye, const S
     }
 }
 
-// The cells of the cloud that a sphere touches, built as needed; the radius is at most a cell's side.
+// The cells of the cloud that a sphere touches, built as needed: off the map the radius is at most a cell's side and the
+// cube about the sphere is gathered; on the map the sphere spans a few cells along an axis and those it misses are left.
 bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre, double radius)
 {
     cloud.cells.clear();
@@ -10279,10 +10290,23 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
         if (!(fabs(lo[a]) < 9e15) || !(fabs(hi[a]) < 9e15))
             return false;
     }
+    const double radiusSqr = Sqr(radius);
     for (double cx = lo[X]; cx <= hi[X]; cx++)
     for (double cy = lo[Y]; cy <= hi[Y]; cy++)
     for (double cz = lo[Z]; cz <= hi[Z]; cz++)
     {
+        if (cloud.map)
+        {
+            const double index[3] = { cx, cy, cz };
+            double distSqr = 0.0;
+            for (int a = 0; a < 3; a++)
+            {
+                const double low = cloud.origin[a] + index[a] * cloud.size;
+                distSqr += Sqr(max(0.0, max(low - at[a], at[a] - low - cloud.size)));
+            }
+            if (distSqr > radiusSqr)
+                continue;
+        }
         SubsurfaceCellKey key = { cloud.object, cloud.sizeLevel, std::int64_t(cx), std::int64_t(cy), std::int64_t(cz), cloud.photons,
                                   cloud.radiosity, cloud.preparedSetId, cloud.depthLevel, cloud.flesh->finish->LightSamples, qualityFlags.normals };
         key.lights = cloud.parts->lightsKey;
