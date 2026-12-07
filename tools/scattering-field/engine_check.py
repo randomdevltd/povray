@@ -6,9 +6,10 @@ runs the renderer with POV_SCATTERING_FIELD_DUMP so it writes its voxel grid, an
 - the splat: the structure the engine's lines measured over the pile's interior voxels against homogenise.splat over
   the same pile's periodic tile (member fraction, face area per volume, air chord moments, member chord);
 - the averaged medium: the engine's D and absorption in sample voxels against homogenise.effective_medium on those
-  voxels' own pooled measurements, with the wall walked at their exact thickness.
+  voxels' own pooled measurements, with the wall walked at their exact thickness;
+- (stage 4) the solved field: given a source file, the engine's fluence against field_solve.Field on the engine's grid.
 
-Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear]
+Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear] [solve]
 The povray command may be several words (a container run); the scene and dump live in the work dir, which the command
 must see under the same path. Prints a JSON report and exits 1 when a comparison is out of tolerance.
 """
@@ -146,12 +147,66 @@ def run(povray, work, pov):
         sys.exit(2)
 
 
+def solve_check(povray, work, pigment, translucency):
+    """The engine's diffusion solve on its own grid (with an occluder) against field_solve.Field on the same grid."""
+    pov = os.path.join(work, "core.pov")
+    scene(pov, pigment, translucency, core=True)
+    for name in ("field-0.q", "field-0.phi"):
+        if os.path.exists(os.path.join(work, name)):
+            os.remove(os.path.join(work, name))
+    run(povray, work, pov)
+    grid = load(work)
+    shape = grid["kind"].shape
+    h = grid["meta"]["step_mm"]
+    medium = grid["kind"] == 1
+    # one source well inside the medium and one against the core's face, a different power per channel
+    Q = np.zeros((3,) + shape)
+    lower, step = np.array(grid["meta"]["lower"]), grid["meta"]["step"]
+    for point, power in (((30.0, 60.0, 140.0), 1.0), ((CORE[0][0] - 5.0, 57.0, 88.0), 0.5)):
+        i, j, k = (np.floor((np.array(point) - lower) / step)).astype(int)
+        assert medium[k, j, i], "source voxel is not medium"
+        for c in range(3):
+            Q[c, k, j, i] += power * (1.0 + 0.5 * c) / h ** 3
+    Q.astype(np.float64).tofile(os.path.join(work, "field-0.q"))
+    run(povray, work, pov)
+    grid = load(work)
+    with open(os.path.join(work, "field-0.ledger.json")) as f:
+        ledgers = json.load(f)
+    report = {"grid": grid["meta"]["size"], "voxel_mm": h, "opaque_voxels": int((grid["kind"] == 2).sum()), "channels": []}
+    ok = True
+    for c in range(3):
+        # the reference in x, y, z order
+        D = np.where(medium, grid["D"][c], 0.0).transpose(2, 1, 0)
+        sa = np.where(medium, grid["sigma_a"][c], 0.0).transpose(2, 1, 0)
+        outside = (grid["kind"] == 0).transpose(2, 1, 0)
+        field = fs.Field(D, sa, h, occluder_albedo=CORE[2], outside=outside)
+        phi, ledger = field.solve(Q[c].transpose(2, 1, 0), tol=1e-10)
+        engine = grid["phi"][c].transpose(2, 1, 0)
+        m = medium.transpose(2, 1, 0)
+        rel = np.abs(engine[m] - phi[m]) / np.maximum(phi[m], 1e-300)
+        big = phi[m] > 1e-6 * phi[m].max()
+        entry = {"channel": c, "max_relative": float(rel[big].max()), "median_relative": float(np.median(rel[big])),
+                 "engine_ledger": ledgers[c], "reference_ledger": ledger,
+                 "absorbed": [ledgers[c]["absorbed"], ledger["absorbed"]],
+                 "leaked": [ledgers[c]["leaked"], ledger["leaked"]],
+                 "occluded": [ledgers[c]["occluded"], ledger["into_occluders"]]}
+        ok &= entry["max_relative"] < 1e-5 and abs(ledgers[c]["imbalance"]) < 1e-7
+        for key in ("absorbed", "leaked", "occluded"):
+            ok &= abs(entry[key][0] / entry[key][1] - 1.0) < 1e-6 if entry[key][1] else entry[key][0] == 0.0
+        report["channels"].append(entry)
+    report["ok"] = bool(ok)
+    print(json.dumps(report, indent=1))
+    sys.exit(0 if ok else 1)
+
+
 def main():
     povray = shlex.split(sys.argv[1])
     work = os.path.abspath(sys.argv[2])
     flesh = sys.argv[3] if len(sys.argv) > 3 else "white"
     pigment, translucency = FLESH[flesh]
     os.makedirs(work, exist_ok=True)
+    if len(sys.argv) > 4 and sys.argv[4] == "solve":
+        solve_check(povray, work, pigment, translucency)
     pov = os.path.join(work, "pile.pov")
     geometry = scene(pov, pigment, translucency)
     for name in ("field-0.q", "field-0.phi"):

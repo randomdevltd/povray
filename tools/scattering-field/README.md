@@ -76,13 +76,33 @@ the renderer traces directly.
 
 `engine_check.py` builds the same running-bond pile as a scene (10 x 12 x 10 hollow bricks, 8 mm voxels, 16 splat
 lines per voxel), runs the renderer with `POV_SCATTERING_FIELD_DUMP=<dir>` so it writes its voxel grid there, and
-compares (`engine_check.py "<povray command>" <dir> white|translucent|clear`):
+compares (`engine_check.py "<povray command>" <dir> white|translucent|clear [solve]`):
 
 - the splat: the renderer's lines over the pile's interior voxels against `splat` over the periodic tile;
-- the averaged medium of sample voxels against `effective_medium` on their own pooled measurements.
+- the averaged medium of sample voxels against `effective_medium` on their own pooled measurements;
+- with `solve`: the same pile with an opaque core and two sources, the renderer's diffusion solve on its own grid
+  against `field_solve.Field` on that grid (a `<dir>/field-0.q` source file makes the renderer solve and write
+  `field-0.phi` and its energy ledger).
 
 The renderer weights each splat line by the inverse of its chord through the voxel (a random point and direction
 meet a voxel along a chord in proportion to its length; unweighted, a voxel's centre counts most, which biased a
 grid commensurate with the brick pitch by 4-5%). Walls take their absorption as sigma_a times the path walked
 inside (`wall_response(track=True)`): the same expectation as counting absorbed photons, with far less noise in
 clear flesh, which absorbs a few photons in ten thousand per wall.
+
+Results (8 mm voxels, 2304 interior voxels compared):
+
+| check | white ABS (0.81, 0.1) | translucent (0.81, 1.0) | clear-ish (0.90, 2.0) |
+|---|---|---|---|
+| splat: f, S_v, air m1, air m2, member chord (renderer / proof) | 0.992, 0.993, 1.009, 1.017, 1.002 | same pile, same lines | same |
+| sample voxels' D and absorption, worst of 12 x 3 channels | 0.8% | 1.0% | 1.7% |
+| the pile's reach, renderer's structure / proof's (mm) | 11.9 / 11.8 | 47.9 / 47.7 | 199 / 198 |
+| solve with an occluder: fluence, worst voxel | 8e-8 | | 1.3e-7 |
+| solve: energy imbalance; absorbed, leaked, occluded against the reference | 1.4e-10; within 1e-7 | | 8e-11; within 1e-7 |
+
+The flesh here is the renderer's (`SubsurfaceBoundary`'s albedo inversion), so the reaches differ from the table
+above, which inverts the classic dipole. Cost on this box at the default budget, 17,576 hollow bricks
+(26 x 26 x 26, one union), 120 x 71 x 120 voxels of 3.55 mm, 16 lines each: the build took 12.6 s on three
+cores (36 CPU-s; wall-clock and CPU time on this shared box are indicative only), keeps 36 MiB and raised the
+process's peak by 78 MB; the solve of a point source took 122 conjugate-gradient iterations (0.9 s a channel)
+for white ABS and 429 (3.2 s) for clear-ish flesh, with 63 MiB of scratch reused across channels.

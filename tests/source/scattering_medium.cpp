@@ -2,6 +2,10 @@
 // mc_bricks.cpp's wall mode photon for photon, the averaging rule repeats homogenise.py's effective_medium, and the
 // wall table's interpolation stays close to a direct walk.
 #include "core/lighting/scatteringmedium.h"
+#include "core/lighting/scatteringsolve.h"
+
+#include <functional>
+#include <vector>
 
 #include <cmath>
 #include <cstdio>
@@ -108,6 +112,76 @@ int main()
         const Structure m = Measure(s);
         Check("m1", m.m1, 4.0, 1e-6);
         Check("m2", m.m2, 20.0, 1e-6);
+    }
+
+    // the solve: a point source in a uniform medium against the Green's function P exp(-r / L) / (4 pi D r), its
+    // ledger with an occluder in the way, and the same fluence however the work is split
+    {
+        const int n = 61;
+        const int size[3] = { n, n, n };
+        const std::size_t count = std::size_t(n) * n * n;
+        const double h = 0.5, D0 = 1.0, sa = 0.1, L = std::sqrt(D0 / sa);
+        std::vector<float> D(count, float(D0)), sigma(count, float(sa)), albedo(count, 0.0f);
+        std::vector<double> Q(count, 0.0);
+        const std::size_t centre = (std::size_t(n / 2) * n + n / 2) * n + n / 2;
+        Q[centre] = 1.0 / (h * h * h);
+        const auto serial = [](std::size_t items, const std::function<void(std::size_t, std::size_t)>& body) { body(0, items); };
+        const auto split = [](std::size_t items, const std::function<void(std::size_t, std::size_t)>& body)
+        {
+            for (std::size_t b = 0; b < 7; b++)
+                body(b * items / 7, (b + 1) * items / 7);
+        };
+        DiffusionSystem system;
+        system.Prepare(size, h, D.data(), sigma.data(), albedo.data(), serial);
+        const Ledger ledger = system.Solve(Q.data(), 1e-10, 20000, serial, []() {});
+        if (!ledger.converged)
+        {
+            std::fprintf(stderr, "scattering_medium: the point source did not converge\n");
+            failures++;
+        }
+        for (int r = 10; r <= 24; r += 2)
+        {
+            const double want = std::exp(-r * h / L) / (4.0 * M_PI * D0 * r * h);
+            Check("point source fluence", system.Phi()[centre + r], want, 0.02);
+        }
+        Check("point source ledger", ledger.absorbed + ledger.leaked, ledger.source, 1e-8);
+        const std::vector<double> once = system.Phi();
+        DiffusionSystem again;
+        again.Prepare(size, h, D.data(), sigma.data(), albedo.data(), split);
+        again.Solve(Q.data(), 1e-10, 20000, split, []() {});
+        bool same = true;
+        for (std::size_t v = 0; v < count; v++)
+            same = same && (once[v] == again.Phi()[v]);
+        if (!same)
+        {
+            std::fprintf(stderr, "scattering_medium: the fluence depends on how the work is split\n");
+            failures++;
+        }
+        // an occluder slab at albedo 0.5 beside the source, and a voxel outside the domain (D < 0)
+        for (int k = 0; k < n; k++)
+            for (int j = 0; j < n; j++)
+            {
+                const std::size_t v = (std::size_t(k) * n + j) * n + (n / 2 + 3);
+                D[v] = 0.0f;
+                albedo[v] = 0.5f;
+            }
+        D[centre - 2] = -1.0f;
+        system.Prepare(size, h, D.data(), sigma.data(), albedo.data(), split);
+        const Ledger shaded = system.Solve(Q.data(), 1e-10, 20000, split, []() {});
+        Check("occluded ledger", shaded.absorbed + shaded.leaked + shaded.occluded, shaded.source, 1e-8);
+        if (!(shaded.occluded > 0.0) || !(shaded.leaked > ledger.leaked * 0.0))
+        {
+            std::fprintf(stderr, "scattering_medium: the occluder took no light\n");
+            failures++;
+        }
+        // a white occluder (albedo 1) takes nothing
+        for (std::size_t v = 0; v < count; v++)
+            if (D[v] == 0.0f)
+                albedo[v] = 1.0f;
+        system.Prepare(size, h, D.data(), sigma.data(), albedo.data(), split);
+        const Ledger white = system.Solve(Q.data(), 1e-10, 20000, split, []() {});
+        Check("white occluder takes nothing", white.occluded + 1.0, 1.0, 1e-15);
+        Check("white occluder ledger", white.absorbed + white.leaked, white.source, 1e-8);
     }
 
     if (failures == 0)

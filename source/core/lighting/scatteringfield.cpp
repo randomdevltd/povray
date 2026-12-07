@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -48,6 +49,7 @@
 
 #include "core/bounding/boundingbox.h"
 #include "core/lighting/scatteringmedium.h"
+#include "core/lighting/scatteringsolve.h"
 #include "core/lighting/subsurface.h"
 #include "core/material/pattern.h"
 #include "core/material/pigment.h"
@@ -90,6 +92,9 @@ constexpr int kChannels = ScatteringFieldGrid::kChannels;
 constexpr double kMostVoxels = 1.0e8;
 /// The most member materials a field averages; past it they are merged to the nearest kept one.
 constexpr std::size_t kMostMaterials = 64;
+/// The solve stops at this residual relative to the source (field_solve.py's default)
+constexpr double kSolveTolerance = 1e-10;
+constexpr int kSolveIterations = 20000;
 
 enum class Role : std::uint8_t { Member, Occluder };
 enum class State : std::uint8_t { Air, Member, Opaque };
@@ -509,6 +514,7 @@ struct Builder final
     }
 
     void Build(ScatteringFieldSettings& field, std::size_t fieldIndex);
+    scattering::Ledger Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system);
 };
 
 static std::string Label(const ScatteringFieldSettings& field)
@@ -1153,7 +1159,71 @@ void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
             std::fclose(f);
         }
     }
+    // the diffusion solve; until the field gathers its own sources it runs on a source the check tool gives
+    if (dump != nullptr)
+    {
+        const std::string base = std::string(dump) + "/field-" + std::to_string(fieldIndex);
+        std::vector<double> Q(count * kChannels);
+        bool given = false;
+        if (FILE* f = std::fopen((base + ".q").c_str(), "rb"))
+        {
+            given = std::fread(Q.data(), sizeof(double), Q.size(), f) == Q.size();
+            std::fclose(f);
+        }
+        if (given)
+        {
+            scattering::DiffusionSystem system;
+            std::vector<double> phi(count * kChannels);
+            std::string ledgers;
+            for (int c = 0; c < kChannels; c++)
+            {
+                const auto start = std::chrono::steady_clock::now();
+                const scattering::Ledger ledger = Solve(*grid, c, Q.data() + c * count, system);
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                std::copy(system.Phi().begin(), system.Phi().end(), phi.begin() + c * count);
+                char text[512];
+                std::snprintf(text, sizeof(text), "%s{\"source\": %.17g, \"absorbed\": %.17g, \"leaked\": %.17g, \"occluded\": %.17g, "
+                              "\"imbalance\": %.17g, \"iterations\": %d, \"residual\": %.17g, \"converged\": %s, \"seconds\": %.6g, "
+                              "\"bytes\": %lu}", c ? ", " : "", ledger.source, ledger.absorbed, ledger.leaked, ledger.occluded,
+                              ledger.Imbalance(), ledger.iterations, ledger.residual, ledger.converged ? "true" : "false", seconds,
+                              (unsigned long)system.Bytes());
+                ledgers += text;
+                std::snprintf(text, sizeof(text), "Scattering field %s: channel %d solved in %d iterations (%.3gs, %.1f MiB), "
+                              "energy imbalance %.2g", field.name.empty() ? field.where.c_str() : ("\"" + field.name + "\"").c_str(), c,
+                              ledger.iterations, seconds, system.Bytes() / 1048576.0, ledger.Imbalance());
+                Note(text);
+            }
+            if (FILE* f = std::fopen((base + ".phi").c_str(), "wb"))
+            {
+                std::fwrite(phi.data(), sizeof(double), phi.size(), f);
+                std::fclose(f);
+            }
+            if (FILE* f = std::fopen((base + ".ledger.json").c_str(), "w"))
+            {
+                std::fprintf(f, "[%s]\n", ledgers.c_str());
+                std::fclose(f);
+            }
+        }
+    }
     field.grid = grid;
+}
+
+scattering::Ledger Builder::Solve(const ScatteringFieldGrid& grid, int channel, const double* Q, scattering::DiffusionSystem& system)
+{
+    const std::size_t count = grid.Count();
+    // the system reads a voxel's kind from the sign of D: medium above 0, an occluder at 0, outside below
+    std::vector<float> D(count);
+    for (std::size_t v = 0; v < count; v++)
+        D[v] = (grid.kind[v] == ScatteringVoxel::Medium) ? std::max(grid.D[channel][v], 1e-30f)
+                                                         : ((grid.kind[v] == ScatteringVoxel::Opaque) ? 0.0f : -1.0f);
+    const auto forRange = [&](std::size_t items, const std::function<void(std::size_t, std::size_t)>& body)
+    {
+        const std::size_t blocks = std::max<std::size_t>(1, std::min(items, threads * 4));
+        ParallelFor(blocks, threads, [&](std::size_t b, std::size_t) { body(b * items / blocks, (b + 1) * items / blocks); },
+                    []() {});
+    };
+    system.Prepare(grid.size, grid.stepMM, D.data(), grid.sigmaA[channel].data(), grid.albedo[channel].data(), forRange);
+    return system.Solve(Q, kSolveTolerance, kSolveIterations, forRange, [&]() { Stop(); if (cooperate) cooperate(); });
 }
 
 }

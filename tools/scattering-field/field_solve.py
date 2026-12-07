@@ -15,9 +15,13 @@ def _robin(D, h, A):
 
 
 class Field:
-    def __init__(self, D, sigma_a, h, boundary_A=1.0, occluder_albedo=None, closed=()):
-        """D, sigma_a: arrays (nx, ny, nz); D == 0 marks an opaque voxel. closed: faces like ("-x", "+y")."""
+    def __init__(self, D, sigma_a, h, boundary_A=1.0, occluder_albedo=None, closed=(), outside=None):
+        """D, sigma_a: arrays (nx, ny, nz); D == 0 marks an opaque voxel. closed: faces like ("-x", "+y").
+
+        outside: optional bool array of voxels past the domain's edge (D must be 0 there); a medium voxel's face
+        against one is open to air like the grid's own faces (the renderer's grid over a domain that is not a box)."""
         self.D = np.asarray(D, float)
+        outside = np.zeros(self.D.shape, bool) if outside is None else np.asarray(outside, bool)
         self.sigma_a = np.asarray(sigma_a, float)
         self.h = float(h)
         medium = self.D > 0
@@ -36,13 +40,17 @@ class Field:
                 g = np.where(both, 2.0 * lo * hi / np.where(both, lo + hi, 1.0), 0.0) / h2
             self.G.append(np.moveaxis(g, 0, axis))
             # faces between a medium voxel and an occluder
+            out = np.moveaxis(outside, axis, 0)
+            out_lo, out_hi = out[:-1], out[1:]
             occ = np.zeros_like(a)
-            occ[:-1] += np.where((lo > 0) & (hi <= 0), _robin(lo, self.h, A_occ), 0.0)
-            occ[1:] += np.where((hi > 0) & (lo <= 0), _robin(hi, self.h, A_occ), 0.0)
+            occ[:-1] += np.where((lo > 0) & (hi <= 0) & ~out_hi, _robin(lo, self.h, A_occ), 0.0)
+            occ[1:] += np.where((hi > 0) & (lo <= 0) & ~out_lo, _robin(hi, self.h, A_occ), 0.0)
             self.occluded += np.moveaxis(occ, 0, axis) / self.h
-            # the domain's own faces
+            # the domain's own faces, and faces against voxels outside it
             name = "xyz"[axis]
             edge = np.zeros_like(a)
+            edge[:-1] += np.where((lo > 0) & out_hi, _robin(lo, self.h, boundary_A), 0.0)
+            edge[1:] += np.where((hi > 0) & out_lo, _robin(hi, self.h, boundary_A), 0.0)
             if "-" + name not in closed:
                 edge[0] += _robin(a[0], self.h, boundary_A)
             if "+" + name not in closed:
