@@ -67,11 +67,14 @@ int main(int argc, char** argv)
     const double half = 0.5 * side;
 
     Rng lr(seed * 31 + 7);
-    long count = std::lround(lai * W * W / (side * side));
+    // centres fill the slab padded by half a leaf, at the slab's density, so leaf area per depth stays LAI / H up to
+    // the faces; the walk ends at the faces, which clip the leaves that stand out of them
+    const double pad = half;
+    long count = std::lround(lai * W * W * (H + 2.0 * pad) / (H * side * side));
     std::vector<Leaf> leaves(count);
     for (Leaf& l : leaves)
     {
-        l.c = {lr() * W, lr() * W, lr() * H};
+        l.c = {lr() * W, lr() * W, lr() * (H + 2.0 * pad) - pad};
         l.n = Sphere(lr);
         l.u = Norm(Cross(l.n, std::fabs(l.n.x) < 0.9 ? V{1, 0, 0} : V{0, 1, 0}));
         double a = 2.0 * M_PI * lr();
@@ -82,7 +85,9 @@ int main(int argc, char** argv)
     // uniform grid; x and y wrap, so a leaf sits in every cell its box touches modulo the width
     const int nxy = std::max(1, (int)(W / side)), nz = std::max(1, (int)(H / side));
     const double cxy = W / nxy, cz = H / nz;
-    std::vector<std::vector<int>> grid((size_t)nxy * nxy * nz);
+    // each entry is a leaf and the shift of the copy that touches the cell, in widths
+    struct Entry { int leaf, sx, sy; };
+    std::vector<std::vector<Entry>> grid((size_t)nxy * nxy * nz);
     for (int k = 0; k < count; k++)
     {
         const Leaf& l = leaves[k];
@@ -94,7 +99,10 @@ int main(int argc, char** argv)
         for (int i = x0; i <= x1; i++)
             for (int j = y0; j <= y1; j++)
                 for (int m = z0; m <= z1; m++)
-                    grid[((size_t)(((i % nxy) + nxy) % nxy) * nxy + (((j % nxy) + nxy) % nxy)) * nz + m].push_back(k);
+                {
+                    const int wi = ((i % nxy) + nxy) % nxy, wj = ((j % nxy) + nxy) % nxy;
+                    grid[((size_t)wi * nxy + wj) * nz + m].push_back({k, -(i - wi) / nxy, -(j - wj) / nxy});
+                }
     }
 
     std::vector<double> top(orders + 1, 0), bottom(orders + 1, 0);
@@ -109,6 +117,7 @@ int main(int argc, char** argv)
         Rng r(seed * 1000003ull + (uint64_t)p);
         V o = {r() * W, r() * W, 0.0}, d = {std::sin(sun), 0.0, std::cos(sun)};
         int order = 0, skip = -1;
+        V skipAt = {0, 0, 0};
         for (;;)
         {
             // walk the grid cells along the ray, nearest hit within each cell's span
@@ -122,24 +131,27 @@ int main(int argc, char** argv)
             double tEnter = 0.0;
             int hit = -1;
             double tHit = HUGE_VAL;
+            V hitAt = {0, 0, 0};
             for (;;)
             {
                 double tExit = std::min(tx, std::min(ty, tz));
-                const std::vector<int>& cell = grid[((size_t)(((ci % nxy) + nxy) % nxy) * nxy + (((cj % nxy) + nxy) % nxy)) * nz + ck];
-                V centre = {(ci + 0.5) * cxy, (cj + 0.5) * cxy, 0.0};
-                for (int k : cell)
+                const int wi = ((ci % nxy) + nxy) % nxy, wj = ((cj % nxy) + nxy) % nxy;
+                const std::vector<Entry>& cell = grid[((size_t)wi * nxy + wj) * nz + ck];
+                const double baseX = W * ((ci - wi) / nxy), baseY = W * ((cj - wj) / nxy);
+                for (const Entry& e : cell)
                 {
-                    if (k == skip) continue;
+                    const int k = e.leaf;
                     const Leaf& l = leaves[k];
                     V c = l.c;
-                    c.x += W * std::round((centre.x - c.x) / W);
-                    c.y += W * std::round((centre.y - c.y) / W);
+                    c.x += baseX + W * e.sx;
+                    c.y += baseY + W * e.sy;
+                    if ((k == skip) && (std::fabs(c.x - skipAt.x) < 1e-9) && (std::fabs(c.y - skipAt.y) < 1e-9)) continue;
                     double dn = Dot(d, l.n);
                     if (std::fabs(dn) < 1e-12) continue;
                     double t = Dot(c - o, l.n) / dn;
                     if ((t <= 1e-9) || (t < tEnter - 1e-12) || (t > tExit) || (t >= tHit)) continue;
                     V q = o + d * t - c;
-                    if ((std::fabs(Dot(q, l.u)) <= half) && (std::fabs(Dot(q, l.v)) <= half)) { tHit = t; hit = k; }
+                    if ((std::fabs(Dot(q, l.u)) <= half) && (std::fabs(Dot(q, l.v)) <= half)) { tHit = t; hit = k; hitAt = c; }
                 }
                 if (hit >= 0) break;
                 tEnter = tExit;
@@ -161,9 +173,11 @@ int main(int argc, char** argv)
             else { ta[th] += 1; break; }
             skip = hit;
             order++;
-            // keep the walk's origin inside the periodic tile
-            o.x -= W * std::floor(o.x / W);
-            o.y -= W * std::floor(o.y / W);
+            // keep the walk's origin inside the periodic tile, and the hit copy's centre with it
+            const double shiftX = W * std::floor(o.x / W), shiftY = W * std::floor(o.y / W);
+            o.x -= shiftX;
+            o.y -= shiftY;
+            skipAt = {hitAt.x - shiftX, hitAt.y - shiftY, hitAt.z};
         }
     }
     for (int t = 0; t < threads; t++)

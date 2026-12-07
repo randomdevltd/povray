@@ -32,7 +32,7 @@ fn Glow() { texture {
       [1 Channel(concat(FieldName, "-g.df3"), <0, 3000 * FieldG, 0>)]
       [1 Channel(concat(FieldName, "-b.df3"), <0, 0, 3000 * FieldB>)]
     }
-    scale Hi - Lo translate Lo
+    scale Hi - Lo translate Lo + 2
   }
   finish { ambient 0 diffuse 0 specular 0 emission 1 }
 } }

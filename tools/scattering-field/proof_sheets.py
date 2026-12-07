@@ -43,11 +43,13 @@ def kernel(dirs, rho, tau, pts, cell, normals=1_000_000, seed=4):
         reflected = np.sign(on) == -np.sign(dn)
         value = np.abs(dn) * np.where(reflected, rho, tau) * np.abs(on) / math.pi
         K[m] = np.bincount(into, weights=value, minlength=26) * (4 * math.pi / normals)
-        K[m] *= (rho + tau) * 0.5 / K[m].sum()
+        total = K[m].sum()
+        if total > 0.0:
+            K[m] *= (rho + tau) * 0.5 / total
     return K
 
 
-def solve(lai, height, rho, tau, sun_deg, cells=200, orders=60):
+def solve(lai, height, rho, tau, sun_deg, cells=200, orders=60, residual_tol=1e-6):
     dirs, w, pts, cell = ordinates()
     mu_s = math.cos(math.radians(sun_deg))
     sun = np.array([math.sin(math.radians(sun_deg)), 0.0, mu_s])
@@ -58,11 +60,15 @@ def solve(lai, height, rho, tau, sun_deg, cells=200, orders=60):
     z = (np.arange(cells) + 0.5) * dz
     sigma = 0.5 * u
     mu = dirs[:, 2]
-    # order 1: the sun's beam, exact; collisions per volume u G E with E = exp(-u G z / mu_s) / mu_s
-    beam = np.exp(-sigma * z / mu_s) / mu_s
-    j = u * beam[:, None] * (K_sun / w)[None, :]
+    if sigma == 0.0:
+        return {"top": [0.0], "bottom": [1.0], "absorbed": 0.0, "residual": 0.0}
+    # order 1: the sun's beam, exact; each cell's collisions are the beam lost across it, so escape, scattering and
+    # absorption share the incident power exactly
+    lost = np.exp(-sigma * (z - 0.5 * dz) / mu_s) * -np.expm1(-sigma * dz / mu_s)
+    j = (lost / (sigma * dz))[:, None] * u * (K_sun / w)[None, :]
     top, bottom, absorbed = [0.0], [math.exp(-sigma * height / mu_s)], []
-    absorbed.append(float((1 - rho - tau) * sigma * beam.sum() * dz))
+    absorbed.append(float((1 - rho - tau) * lost.sum()))
+    residual = 0.0
     for order in range(1, orders + 1):
         I = np.zeros((cells, 26))
         out_top = np.zeros(26)
@@ -88,7 +94,11 @@ def solve(lai, height, rho, tau, sun_deg, cells=200, orders=60):
         bottom.append(float(np.sum(out_bottom * np.abs(mu) * w)))
         absorbed.append(float((1 - rho - tau) * sigma * np.sum(I * w) * dz))
         j = u * (I * w) @ K / w
-    return {"top": top, "bottom": bottom, "absorbed": float(sum(absorbed))}
+        residual = float(np.sum(j * w) * dz)
+        if residual < residual_tol:
+            break
+    # light still scattering after the last order, uncounted
+    return {"top": top, "bottom": bottom, "absorbed": float(sum(absorbed)), "residual": residual}
 
 
 def reference(**kw):

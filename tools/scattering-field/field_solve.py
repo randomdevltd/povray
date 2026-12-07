@@ -68,30 +68,40 @@ class Field:
             sl_hi[axis] = slice(1, None)
             out[tuple(sl_lo)] -= g * phi[tuple(sl_hi)]
             out[tuple(sl_hi)] -= g * phi[tuple(sl_lo)]
-        return np.where(self.medium, out, phi)
+        return out
 
     def solve(self, Q, tol=1e-10, max_iter=20000):
         """Preconditioned conjugate gradients; returns phi and the energy ledger."""
         Q = np.where(self.medium, Q, 0.0)
         phi = np.zeros_like(Q)
-        r = Q - self.apply(phi)
+        norm = float(np.sqrt(np.vdot(Q, Q)))
+        if norm == 0.0:
+            return phi, dict(self.ledger(Q, phi, 0), converged=True, residual=0.0)
+        r = Q.copy()
         z = r / self.diag
         p = z.copy()
         rz = np.vdot(r, z)
-        norm = np.sqrt(np.vdot(Q, Q)) or 1.0
-        it = 0
+        it, residual = 0, 1.0
         for it in range(1, max_iter + 1):
             Ap = self.apply(p)
-            alpha = rz / np.vdot(p, Ap)
+            pAp = np.vdot(p, Ap)
+            if not pAp > 0.0:
+                raise ArithmeticError("the field's system is singular: a closed region with no absorption or exit")
+            alpha = rz / pAp
             phi += alpha * p
             r -= alpha * Ap
-            if np.sqrt(np.vdot(r, r)) < tol * norm:
+            residual = float(np.sqrt(np.vdot(r, r))) / norm
+            if residual < tol:
                 break
             z = r / self.diag
             rz_new = np.vdot(r, z)
             p = z + (rz_new / rz) * p
             rz = rz_new
-        return phi, self.ledger(Q, phi, it)
+        ledger = self.ledger(Q, phi, it)
+        ledger.update(converged=residual < tol, residual=residual)
+        if residual >= tol:
+            raise ArithmeticError("the field's solve stopped at residual %g after %d iterations" % (residual, it))
+        return phi, ledger
 
     def ledger(self, Q, phi, iterations=0):
         v = self.h ** 3

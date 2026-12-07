@@ -1,5 +1,6 @@
 // Reference Monte Carlo through an explicit pile of hollow translucent bricks (Fresnel faces, reduced
 // scattering inside); modes slab, point, bulk and wall, arguments key=value. See README.md.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -121,7 +122,7 @@ static void Isotropic(Rng& r, double d[3])
 struct Tally
 {
     double reflected = 0, transmitted = 0, absorbed = 0, specular = 0;
-    double airPath = 0, solidPath = 0, events = 0, r2[3] = {0, 0, 0};
+    double airPath = 0, solidPath = 0, events = 0, unfinished = 0, r2[3] = {0, 0, 0};
     std::vector<double> air, solid, absorb;   // per bin: track length in air, in solid, absorbed weight
 };
 
@@ -202,7 +203,8 @@ static void Move(State& s, double t)
     for (int a = 0; a < 3; a++) s.l[a] += s.d[a] * t;
 }
 
-// Walks one photon until it is absorbed or leaves the pile; returns 0 absorbed, 1 out of the top, 2 out of the bottom.
+// Walks one photon until it is absorbed or leaves the pile; returns 0 absorbed, 1 out of the top, 2 out of the bottom,
+// 3 unfinished (step budget spent).
 static int Walk(const Pile& p, State& s, Rng& rng, Tally& t, const Binner& bin, bool& entered)
 {
     const double sigmaT = p.sigmaS + p.sigmaA;
@@ -283,13 +285,13 @@ static int Walk(const Pile& p, State& s, Rng& rng, Tally& t, const Binner& bin, 
         }
         s = n;
     }
-    return 0;
+    return 3;
 }
 
-struct Response { double specular, diffuse, transmitted, absorbed, rho2, cosR, cosT; };
+struct Response { double specular, diffuse, transmitted, absorbed, rho2, cosR, cosT, cosS, unfinished; };
 
 // Diffuse-incidence response of one flat wall of the pile's flesh, by the same walk.
-static Response WallResponse(const Pile& like, double thickness, long photons)
+static Response WallResponse(const Pile& like, double thickness, long photons, uint64_t seed)
 {
     Pile w;
     w.eta = like.eta; w.sigmaS = like.sigmaS; w.sigmaA = like.sigmaA;
@@ -301,14 +303,14 @@ static Response WallResponse(const Pile& like, double thickness, long photons)
     Tally t;
     Binner none;
     none.count = 0;
-    Response r = {0, 0, 0, 0, 0, 0, 0};
+    Response r = {0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (long k = 0; k < photons; k++)
     {
-        Rng rng(0xC0FFEEull + (uint64_t)k * 7 + (uint64_t)(thickness * 1e4));
+        Rng rng(seed * 1000003ull + (uint64_t)k);
         double mu = std::sqrt(rng()), phi = 2.0 * M_PI * rng(), sn = std::sqrt(1.0 - mu * mu);
         double dir[3] = { sn * std::cos(phi), -mu, sn * std::sin(phi) };
         double cost, R = Fresnel(mu, 1.0, w.eta, cost);
-        if (rng() < R) { r.specular += 1; continue; }
+        if (rng() < R) { r.specular += 1; r.cosS += 1.0 - 2.0 * mu * mu; continue; }
         State s;
         double pos[3] = { rng(), thickness * (1.0 - 1e-12), rng() };
         Locate(w, pos, s);
@@ -316,6 +318,7 @@ static Response WallResponse(const Pile& like, double thickness, long photons)
         bool entered = true;
         int out = Walk(w, s, rng, t, none, entered);
         if (out == 0) { r.absorbed += 1; continue; }
+        if (out == 3) { r.unfinished += 1; continue; }
         if (out == 1) r.diffuse += 1; else r.transmitted += 1;
         double dx = Global(w, s, 0) - pos[0], dz = Global(w, s, 2) - pos[2];
         r.rho2 += dx * dx + dz * dz;
@@ -324,6 +327,7 @@ static Response WallResponse(const Pile& like, double thickness, long photons)
         oy = (s.d[1] > 0.0) ? oy : -oy;
         (out == 1 ? r.cosR : r.cosT) += dir[0] * ox + dir[1] * oy + dir[2] * oz;
     }
+    r.cosS /= std::max(1.0, r.specular);
     r.cosR /= std::max(1.0, r.diffuse);
     r.cosT /= std::max(1.0, r.transmitted);
     r.rho2 /= std::max(1.0, r.diffuse + r.transmitted);
@@ -354,10 +358,10 @@ int main(int argc, char** argv)
     double pitchX = num("pitch_x", 16.0), pitchY = num("pitch_y", 9.6);
     if (mode == "wall")
     {
-        Response r = WallResponse(p, num("thickness", wall), photons);
+        Response r = WallResponse(p, num("thickness", wall), photons, seed);
         std::printf("{\"specular\": %.6g, \"reflected\": %.6g, \"transmitted\": %.6g, \"absorbed\": %.6g, \"rho2\": %.6g, "
-                    "\"cos_r\": %.6g, \"cos_t\": %.6g}\n",
-                    r.specular, r.specular + r.diffuse, r.transmitted, r.absorbed, r.rho2, r.cosR, r.cosT);
+                    "\"cos_r\": %.6g, \"cos_t\": %.6g, \"cos_s\": %.6g, \"unfinished\": %.6g}\n",
+                    r.specular, r.specular + r.diffuse, r.transmitted, r.absorbed, r.rho2, r.cosR, r.cosT, r.cosS, r.unfinished / photons);
         return 0;
     }
     {
@@ -387,8 +391,14 @@ int main(int argc, char** argv)
     for (int a = 0; a < 3; a++) bin.centre[a] = src[a];
     if (mode == "point") bin.mode = 1;
     p.periodicY = (mode == "bulk");
+    if ((mode == "bulk") && (std::count(p.present.begin(), p.present.end(), 1) == 0))
+    {
+        std::fprintf(stderr, "bulk mode needs at least one brick to absorb in\n");
+        return 2;
+    }
     p.bond = num("bond", 0) != 0;
 
+    const bool diffuse = num("diffuse", 0) != 0;
     int threads = (int)num("threads", 4);
     std::vector<Tally> tallies(threads);
     for (auto& t : tallies) { t.air.assign(bin.count, 0); t.solid.assign(bin.count, 0); t.absorb.assign(bin.count, 0); }
@@ -409,7 +419,7 @@ int main(int argc, char** argv)
             } while (s.solid);
             Isotropic(rng, s.d);
             bool entered = false;
-            Walk(p, s, rng, t, bin, entered);
+            if (Walk(p, s, rng, t, bin, entered) == 3) { t.unfinished += 1; continue; }
             for (int a = 0; a < 3; a++) t.r2[a] += (Global(p, s, a) - pos[a]) * (Global(p, s, a) - pos[a]);
             t.absorbed += 1;
             continue;
@@ -424,7 +434,7 @@ int main(int argc, char** argv)
             double span = p.nb * pitchX;
             pos[0] = rng() * span; pos[2] = rng() * span;
             pos[1] = p.Height() * (1.0 - 1e-12);
-            if (arg.count("diffuse"))
+            if (diffuse)
             {
                 double mu = std::sqrt(rng()), phi = 2.0 * M_PI * rng(), sn = std::sqrt(1.0 - mu * mu);
                 dir[0] = sn * std::cos(phi); dir[1] = -mu; dir[2] = sn * std::sin(phi);
@@ -443,7 +453,8 @@ int main(int argc, char** argv)
         }
         for (int a = 0; a < 3; a++) s.d[a] = dir[a];
         int out = Walk(p, s, rng, t, bin, entered);
-        if (out == 0) t.absorbed += 1;
+        if (out == 3) t.unfinished += 1;
+        else if (out == 0) t.absorbed += 1;
         else if (out == 1) { t.reflected += 1; if (!entered) t.specular += 1; }
         else t.transmitted += 1;
     }
@@ -452,7 +463,7 @@ int main(int argc, char** argv)
     for (auto& t : tallies)
     {
         total.reflected += t.reflected; total.transmitted += t.transmitted; total.absorbed += t.absorbed; total.specular += t.specular;
-        total.airPath += t.airPath; total.solidPath += t.solidPath; total.events += t.events;
+        total.airPath += t.airPath; total.solidPath += t.solidPath; total.events += t.events; total.unfinished += t.unfinished;
         for (int a = 0; a < 3; a++) total.r2[a] += t.r2[a];
         for (int k = 0; k < bin.count; k++) { total.air[k] += t.air[k]; total.solid[k] += t.solid[k]; total.absorb[k] += t.absorb[k]; }
     }
@@ -465,7 +476,7 @@ int main(int argc, char** argv)
         std::printf("]");
     };
     if (bin.count > 0) { dump("air", total.air); dump("solid", total.solid); dump("absorb", total.absorb); }
-    std::printf(", \"air_path\": %.6g, \"solid_path\": %.6g, \"events\": %.6g, \"r2\": [%.6g, %.6g, %.6g]", total.airPath * inv, total.solidPath * inv, total.events * inv,
+    std::printf(", \"air_path\": %.6g, \"solid_path\": %.6g, \"events\": %.6g, \"unfinished\": %.6g, \"r2\": [%.6g, %.6g, %.6g]", total.airPath * inv, total.solidPath * inv, total.events * inv, total.unfinished * inv,
                 total.r2[0] * inv, total.r2[1] * inv, total.r2[2] * inv);
     std::printf(", \"bin\": %g}\n", bin.width);
     return 0;

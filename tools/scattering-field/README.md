@@ -1,0 +1,73 @@
+# Scattering field: proof of the model
+
+A pile of small translucent members (bricks, leaves) is treated as one body: a voxel grid over the pile, the
+members and their cavities averaged into one medium, and a solve that carries light from member to member.
+These scripts test that model against explicit Monte Carlo through the real geometry before any engine work.
+Units are mm. Python 3 with numpy and a C++17 compiler with OpenMP; the C++ references build on first use.
+
+```
+python3 proof_solids.py results-solids.json      # solver, reach, glow and occluder checks (bricks)
+python3 proof_sheets.py results-sheets.json      # leaf slab: ordinates against explicit leaves
+python3 proof_render.py out 1 4                  # field for demo-wall.pov4 at reach_scale 1 and 4
+```
+
+## Averaging rule (solids)
+
+Random lines through the pile (the field's splat) measure the solid fraction, the interface area per volume
+and the first two moments of the air chords between solid faces, and the mean solid chord (twice the wall
+thickness for plates). One flat wall of the member's flesh, lit diffusely, gives the wall response: specular
+and diffuse reflection, transmission, absorption, the mean cosine between the directions in and out, and the
+lateral spread of the light that leaves it. Light in the pile is then a persistent random walk of wall events:
+
+- absorption per unit air path `sigma_a = A / m1`;
+- diffusion `D = (m2 + 2 m1^2 a g / (1 - a g) + spread) / (6 m1)`, with `m1`, `m2` the air chord moments,
+  `a = 1 - A` the light an event keeps and `g` its mean cosine (specular, diffuse and transmitted exits each
+  with their own); `spread` is the wall's lateral spread plus its thickness for transmitted light. This is the
+  exact second moment of the killed walk, which the reference measures;
+- reach (decay length) `L = sqrt(D / sigma_a)`; `reach_scale s` divides `sigma_a` by `s^2`.
+
+The flesh comes from method 2's own inputs: reduced scattering `1 / translucency`, albedo from inverting the
+pigment times diffuse through the classic dipole's total reflectance. The renderer inverts its own boundary
+table instead (`SubsurfaceBoundary::Total`); the engine field will use that, and the proof's reference and rule
+share one absorption so their comparison does not depend on it.
+
+## Results
+
+Solver (`field_solve.py`): a point source in a uniform medium matches the analytic Green's function within
+1.8% from 5 to 30 mm; every solve's energy ledger (source = absorbed + leaked + into occluders) closes to
+better than 1e-7 of the source, with and without an opaque occluder.
+
+Reach of the pile, explicit Monte Carlo (diffusion-equivalent reach `sqrt(<r^2>/6)` at absorption, two seeds)
+against the rule. Both sides build the same pile (one random stream for the missing bricks):
+
+| flesh | stacking | reference mm (seeds) | rule mm | rule / reference |
+|---|---|---|---|---|
+| white ABS (pigment 0.81, translucency 0.1) | running bond, gaps | 8.3 (7.9, 8.7) | 10.3 | 1.24 |
+| white ABS | running bond, gaps, 12% missing | 10.3 (10.1, 10.5) | 12.5 | 1.21 |
+| translucent (0.81, 1.0) | running bond, gaps | 43.3 (43.5, 43.2) | 41.6 | 0.96 |
+| translucent | running bond, gaps, 12% missing | 51.6 (52.0, 51.2) | 50.0 | 0.97 |
+| clear-ish (0.90, 2.0) | running bond, gaps | 154.1 (153.7, 154.4) | 144.9 | 0.94 |
+| clear-ish | running bond, gaps, 12% missing | 181.4 (180.8, 181.9) | 174.6 | 0.96 |
+| white / translucent / clear | aligned grid, bricks touching | 37.1 / 57.1 / 159.3 | 10.2 / 40.9 / 150.2 | 0.27 / 0.72 / 0.94 |
+
+Light buried in a cavity, absorbed power per volume against distance, field over explicit pile (the field box
+twice the pile's tile across, so its open faces stay far away): translucent flesh within 0.81-1.16 from 14 to
+250 mm (6 reach lengths); white ABS within 0.93-1.9 out to about 40 mm (4 reach lengths), then the rule's 24%
+longer reach shows as a growing excess in the far, faint tail (3.8 at 62 mm, where the light is down by e^-5).
+
+Limits found:
+
+- The rule is within -6% to +24% on reach for stacked piles; it overestimates thick-walled (white) flesh in
+  closed cavities and slightly underestimates clear flesh, where light also travels inside the walls.
+- An aligned grid with straight gaps running through the whole pile channels light along the gap planes
+  (grazing flights of any length). No averaged medium carries that; the reference's reach is then dominated by
+  those flights. Real piles with offset courses do not show it.
+
+Sheets (`proof_sheets.py`, LAI 2-6, sun 30 and 60 degrees, leaves rho/tau 0.45/0.45 and 0.10/0.08; the
+explicit leaves fill a slab padded by half a leaf so leaf area per depth is even up to the faces): the direct
+beam follows Beer-Lambert `exp(-G LAI / mu)` within -8% to +12% of the explicit leaves (the larger errors at
+the deepest, faintest beams); light scattered two or more times, which the field carries, matches the explicit
+leaves within -4% to +9% at the top and bottom of the canopy; the ordinates conserve energy to 1e-6 (each cell
+takes the beam lost across it, orders run until the light still scattering is below 1e-6). Light scattered once
+leaves the top 12-18% low in the ordinates' coarse 26 directions; the field does not carry that order, which
+the renderer traces directly.
