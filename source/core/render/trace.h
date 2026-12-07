@@ -1325,6 +1325,7 @@ class Trace
             const surface_map::Instance *map = nullptr; ///< the object's surface map, for a bounded object
             int litLevel = 0; ///< on the map: the level whose cubes are the lit cells
             int readLevel = 0; ///< on the map: the level whose cubes' reads the lit cells take their points from
+            int reachLevel = 0; ///< on the map: the level whose cubes are as wide as the reach, which seed the points' draws
             Vector3d origin = Vector3d(0.0); ///< where cell 0 starts: on the map its frame's origin
             SubsurfaceUnserved unserved = kUnservedSheet; ///< why the cloud could not be opened
             double size = 0.0, spacing = 0.0, reach = 0.0; ///< spacing: that of the cell holding the exit point
@@ -1552,7 +1553,7 @@ class Trace
         /// The translucency a finish carries, its untransported channels given the carried ones' mean.
         static PreciseMathColour CarriedTranslucency(const FINISH *finish);
         std::vector<const LightSource*> ssltScratchInternalLights;
-        void LightCloudInternal(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell, int k, const Intersection& hit,
+        void LightCloudInternal(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell, int k, int draw, const Intersection& hit,
                                 const Vector3d& outward, const std::vector<char>& uses, TraceTicket& ticket);
         bool GatherCloudInternal(const Vector3d& x, const Vector3d& n, const Vector3d& u1, const Vector3d& u2, double farDepth,
                                  std::uint64_t cls, SubsurfaceCloud& cloud, MathColour result[2], bool* nearest);

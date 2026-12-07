@@ -258,9 +258,9 @@ struct SubsurfaceCell final : public SpillBlock
     std::vector<const void*> layers; ///< while lighting, those of all cast points in point order
     std::vector<size_t> tapStart; ///< while lighting, where each point's normals begin in taps
     /// On the surface map, while lighting: the read its points came from, and each point's part, chunk in the part and record
-    /// in the chunk, from which its hit is rebuilt when it is lit.
+    /// in the chunk, from which its hit is rebuilt when it is lit, and the place that seeds its draws.
     std::shared_ptr<const void> mapRead;
-    struct MapRef final { std::uint32_t part, chunk, record; };
+    struct MapRef final { std::uint32_t part, chunk, record, draw; };
     std::vector<MapRef> mapRefs;
 protected:
     size_t HeldBytes() const override;
