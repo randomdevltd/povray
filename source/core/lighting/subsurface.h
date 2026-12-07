@@ -156,6 +156,9 @@ const double kSubsurfaceUncappedMB = 0.0;
 /// floor of 1 / sqrt(1.73) = 0.760 mm. A body whose colour varies over its surface, as the stock leaf's flesh does, takes
 /// the floor: the stock leaf's former 4096 over its area; see changes.txt.
 const double kSubsurfacePointsPerMM2 = 1.73;
+/// subsurface { bridge_gaps on } on a body: bridge its air gaps up to its materials' longest diffusion length instead of a
+/// stated width; see doc/html r3_6 and doc/PERF.md "Subsurface bridge_gaps".
+const double kSubsurfaceBridgeOn = -1.0;
 /// Memory method 2's boundary and layer tables keep for reuse, besides those render threads are using; see doc/PERF.md.
 const double kSubsurfaceTablesMB = 32.0;
 
@@ -440,7 +443,7 @@ class SubsurfaceCache final
         std::vector<UnservedObject> Unserved() const;
         /// Each bounded object's point budget as the clouds use it: its area on the map, domain_cells, and the spacing and map
         /// level they give, in scene units.
-        struct BudgetObject { std::string description; double area, budget, spacing; int level; };
+        struct BudgetObject { std::string description; double area, budget, spacing; int level; double bridge = 0.0; /* mm */ };
         void ReportBudget(const void *object, const BudgetObject& budget);
         std::vector<BudgetObject> Budgets() const;
         /// Whether a mesh's triangles close it: each edge shared by exactly two of them; computed once per mesh.

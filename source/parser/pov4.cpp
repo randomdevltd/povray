@@ -3557,6 +3557,15 @@ void Pov4Evaluator::EmitItem(const Node* n, Output& out)
                 out.Put(Item(Item::Keyword, "off", "off", n), false);
                 return;
             }
+            // bridge_gaps on bridges to the diffusion length: the word, not the 1 it would evaluate to, a 1 mm width
+            if (out.IsBlock() && ((n->op == B_on) || (n->op == B_off)) &&
+                static_cast<TextOutput&>(out).context == "subsurface" &&
+                static_cast<TextOutput&>(out).lastKeyword == "bridge_gaps")
+            {
+                const char *word = (n->op == B_on) ? "on" : "off";
+                out.Put(Item(Item::Keyword, word, word, n), false);
+                return;
+            }
             if (out.IsBlock() && (n->op >= B_abs))
             {
                 out.Put(Item(Item::Keyword, n->text, n->text, n), false);

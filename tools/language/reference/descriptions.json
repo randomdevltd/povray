@@ -134,6 +134,10 @@
    "text": "These values may be changed using the optional brick_size and mortar pattern modifiers.",
    "doc": "r3_6.html#r3_6_2_1_4"
   },
+  "bridge_gaps": {
+   "text": "The bridge_gaps item sets the widest air gap that light diffusing in a method 2 body crosses as if the gap were its material.",
+   "doc": "r3_6.html#r3_6_1_3_3_4"
+  },
   "brightness": {
    "text": "A brightness value is followed by an optional unit, written after the number; the unit words nits and lumens are read only there and stay free as identifiers.",
    "doc": "r3_12.html#r3_12_9"
@@ -1030,6 +1034,11 @@
    "code": "Filter_Tags=TAG_FILTER",
    "from": "doc/html/r3_2.html"
   },
+  "Max_Cache_Memory": {
+   "rank": 1040,
+   "code": "povray +Iscene.pov Max_Cache_Memory=2048",
+   "from": "doc/html/r3_2.html"
+  },
   "Photon_Memory": {
    "rank": 1016,
    "code": "Photon_Memory=GB",
@@ -1263,6 +1272,11 @@
   "brick_size": {
    "rank": 1029,
    "code": "brick_size Size | mortar Size",
+   "from": "doc/html/r3_6.html"
+  },
+  "bridge_gaps": {
+   "rank": 32,
+   "code": "subsurface { bridge_gaps FLOAT }",
    "from": "doc/html/r3_6.html"
   },
   "brightness": {

@@ -330,6 +330,8 @@ typedef enum INTSTATS
     Subsurface_Cloud_Dropped_Outside,
     Subsurface_Cloud_Dropped_Thin,
     Subsurface_Cloud_Dropped_Sheet, ///< crossings dropped on parts with no inside
+    Subsurface_Cloud_Dropped_Bridged, ///< crossings dropped as walls of an air gap their body bridges (subsurface { bridge_gaps })
+    Subsurface_Cloud_Bridged_Exit, ///< exit points on such a wall, whose near disc took the nearest points' light
     Subsurface_Cloud_Depth_Floor, ///< cells whose depth-capped step the finest floor overrode
     Subsurface_Cloud_Bent,
     Subsurface_Cloud_Hidden,
