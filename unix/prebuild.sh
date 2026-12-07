@@ -721,6 +721,9 @@ check-quick: all
 	\$(CXX) -std=c++14 -O2 -I\$(top_srcdir)/source \$(top_srcdir)/tests/source/subsurface_patch.cpp -o subsurface_patch_test
 	./subsurface_patch_test
 	rm -f subsurface_patch_test
+	\$(CXX) -std=c++14 -O2 -I\$(top_srcdir)/source \$(top_srcdir)/tests/source/scattering_medium.cpp -o scattering_medium_test
+	./scattering_medium_test
+	rm -f scattering_medium_test
 	+sh "\$(top_srcdir)/tools/bench/check-progressive-surface.sh" "\$(top_builddir)" "\$(top_builddir)/tests/progressive-surface"
 	+sh "\$(top_srcdir)/tools/bench/check-prepared-light.sh" "\$(top_builddir)" "\$(top_builddir)/tests/prepared-light"
 	+sh "\$(top_srcdir)/tools/bench/check-prepared-refraction.sh" "\$(top_builddir)" "\$(top_builddir)/tests/prepared-refraction"

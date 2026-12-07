@@ -32,6 +32,9 @@
 
 #include "core/configcore.h"
 
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -42,6 +45,32 @@ namespace pov
 {
 
 enum class ScatteringModel { Auto, Diffusion, Ordinates };
+
+/// What a voxel of a field's grid is: outside the domain (or inside a nested field's), the averaged medium, or an
+/// occluder that light in the medium meets as a reflecting face.
+enum class ScatteringVoxel : std::uint8_t { Outside = 0, Medium = 1, Opaque = 2 };
+
+/// A field's built voxel grid: per voxel and colour channel, the averaged medium's diffusion coefficient (mm) and
+/// absorption (1/mm), or where opaque the occluder's albedo. Arrays run x fastest, then y, then z.
+struct ScatteringFieldGrid final
+{
+    static constexpr int kChannels = 3;
+    double lower[3] = { 0.0, 0.0, 0.0 }; ///< the grid's low corner, scene units
+    double step = 0.0;                   ///< voxel edge, scene units
+    double stepMM = 0.0;                 ///< voxel edge, mm
+    int size[3] = { 0, 0, 0 };
+    std::vector<ScatteringVoxel> kind;
+    std::vector<float> D[kChannels], sigmaA[kChannels], albedo[kChannels];
+
+    std::size_t Count() const { return std::size_t(size[0]) * size[1] * size[2]; }
+    std::size_t Index(int i, int j, int k) const { return (std::size_t(k) * size[1] + j) * size[0] + i; }
+    std::size_t Bytes() const;
+
+    // what the build found, for statistics and messages
+    std::size_t members = 0, occluders = 0, sources = 0, materials = 0;
+    std::size_t mediumVoxels = 0, opaqueVoxels = 0;
+    double buildPeakBytes = 0.0;
+};
 
 /// One `scattering_field` block. Membership is spatial: every object inside the domain takes part through its own
 /// material unless the members filter or the object's own `scattering_field { member off }` leaves it out.
@@ -64,6 +93,7 @@ struct ScatteringFieldSettings final
     int orders = kDefaultOrders;    ///< ordinates: scattering orders 2..orders carried by the field
     int directions = kDefaultDirections;
     std::vector<std::string> tags;  ///< sorted and unique, as an object's
+    std::shared_ptr<ScatteringFieldGrid> grid; ///< built by the field preparation, after the bounds
 
     double CellBudget() const { return (resolution > 0.0) ? 0.0 : ((cells > 0.0) ? cells : kDefaultCells); }
 
@@ -72,6 +102,11 @@ struct ScatteringFieldSettings final
     ScatteringFieldSettings& operator=(const ScatteringFieldSettings&) = delete;
     ~ScatteringFieldSettings();
 };
+
+/// Builds every field's voxel grid over the main view's objects: the splat, the averaged medium and, where asked, the
+/// dump of tools/scattering-field/engine_check.py (POV_SCATTERING_FIELD_DUMP names a directory). Reports through the
+/// thread's preparation progress.
+void PrepareScatteringFields(TraceThreadData *td, const std::function<void()>& cooperate);
 
 }
 

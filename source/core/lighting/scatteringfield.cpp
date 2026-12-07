@@ -1,0 +1,1176 @@
+//******************************************************************************
+///
+/// @file core/lighting/scatteringfield.cpp
+///
+/// Builds a scattering field's voxel grid: splat lines through the members and occluders inside the domain measure
+/// each voxel's structure, and the averaging rule (scatteringmedium.h) turns it into a diffusion medium.
+///
+/// @copyright
+/// @parblock
+///
+/// Persistence of Vision Ray Tracer ('POV-Ray') version 3.8.
+/// Copyright 1991-2019 Persistence of Vision Raytracer Pty. Ltd.
+///
+/// POV-Ray is free software: you can redistribute it and/or modify
+/// it under the terms of the GNU Affero General Public License as
+/// published by the Free Software Foundation, either version 3 of the
+/// License, or (at your option) any later version.
+///
+/// POV-Ray is distributed in the hope that it will be useful,
+/// but WITHOUT ANY WARRANTY; without even the implied warranty of
+/// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+/// GNU Affero General Public License for more details.
+///
+/// You should have received a copy of the GNU Affero General Public License
+/// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+///
+/// @endparblock
+///
+//******************************************************************************
+
+// configcore.h must always be the first POV file included in core *.cpp files (pulls in platform config)
+#include "core/configcore.h"
+#include "core/lighting/scatteringfield.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "base/pov_err.h"
+
+#include "core/bounding/boundingbox.h"
+#include "core/lighting/scatteringmedium.h"
+#include "core/lighting/subsurface.h"
+#include "core/material/pattern.h"
+#include "core/material/pigment.h"
+#include "core/material/texture.h"
+#include "core/math/intersectiondepth.h"
+#include "core/render/ray.h"
+#include "core/scene/object.h"
+#include "core/scene/scenedata.h"
+#include "core/scene/tracethreaddata.h"
+#include "core/shape/csg.h"
+#include "core/support/parallel.h"
+#include "core/support/preparationprogress.h"
+
+// this must be the last file included
+#include "base/povdebug.h"
+
+namespace pov
+{
+
+std::size_t ScatteringFieldGrid::Bytes() const
+{
+    std::size_t bytes = kind.capacity() * sizeof(ScatteringVoxel);
+    for (int c = 0; c < kChannels; c++)
+        bytes += (D[c].capacity() + sigmaA[c].capacity() + albedo[c].capacity()) * sizeof(float);
+    return bytes;
+}
+
+namespace
+{
+
+using scattering::ChordSums;
+using scattering::Medium;
+using scattering::Rng;
+using scattering::Structure;
+using scattering::WallResponse;
+using scattering::WallTable;
+
+constexpr int kChannels = ScatteringFieldGrid::kChannels;
+/// The most voxels a field may have: a finer grid is a resolution mistake, not a scene.
+constexpr double kMostVoxels = 1.0e8;
+/// The most member materials a field averages; past it they are merged to the nearest kept one.
+constexpr std::size_t kMostMaterials = 64;
+
+enum class Role : std::uint8_t { Member, Occluder };
+enum class State : std::uint8_t { Air, Member, Opaque };
+
+/// A member material: the flesh of each channel, or for an occluder the albedo its faces reflect.
+struct Material final
+{
+    Role role = Role::Member;
+    double reflectance[kChannels] = { 0.0, 0.0, 0.0 };
+    double translucency[kChannels] = { 0.0, 0.0, 0.0 }; ///< mm; 0 carries no light inside
+    double eta = 1.0;
+    double sigmaS[kChannels] = { 0.0, 0.0, 0.0 }, sigmaA[kChannels] = { 0.0, 0.0, 0.0 }; ///< 1/mm
+    std::unique_ptr<WallTable> walls[kChannels];
+    double flesh = 0.0, fleshInverse = 0.0; ///< over every voxel it rules: the member chord sums, for a fallback thickness
+    std::size_t objects = 0;
+};
+
+struct Candidate final
+{
+    ObjectPtr object;
+    double lo[3], hi[3];
+    std::uint16_t material;
+    Role role;
+};
+
+/// The candidates by uniform bins over the domain's box, each listing every candidate whose box meets it.
+struct Bins final
+{
+    double lo[3] = { 0.0, 0.0, 0.0 }, step = 1.0;
+    int n[3] = { 1, 1, 1 };
+    std::vector<std::uint32_t> first, items;
+
+    std::size_t Index(int i, int j, int k) const { return (std::size_t(k) * n[1] + j) * n[0] + i; }
+    int Cell(double v, int a) const { return std::max(0, std::min(n[a] - 1, int(std::floor((v - lo[a]) / step)))); }
+
+    void Build(const std::vector<Candidate>& candidates, const double boxLo[3], const double boxHi[3])
+    {
+        double volume = 1.0;
+        for (int a = 0; a < 3; a++)
+            volume *= std::max(1e-12, boxHi[a] - boxLo[a]);
+        // about one candidate per bin, and at most 4M bins
+        step = std::cbrt(volume / std::max<double>(1.0, double(candidates.size())));
+        step = std::max(step, std::cbrt(volume / 4.0e6));
+        for (int a = 0; a < 3; a++)
+        {
+            lo[a] = boxLo[a];
+            n[a] = std::max(1, int(std::ceil((boxHi[a] - boxLo[a]) / step)));
+        }
+        const std::size_t count = std::size_t(n[0]) * n[1] * n[2];
+        first.assign(count + 1, 0);
+        const auto range = [&](const Candidate& c, int from[3], int to[3])
+        {
+            for (int a = 0; a < 3; a++)
+            {
+                from[a] = Cell(c.lo[a], a);
+                to[a] = Cell(c.hi[a], a);
+            }
+        };
+        for (int pass = 0; pass < 2; pass++)
+        {
+            if (pass == 1)
+            {
+                for (std::size_t b = 0; b < count; b++)
+                    first[b + 1] += first[b];
+                items.resize(first[count]);
+            }
+            std::vector<std::uint32_t> filled;
+            if (pass == 1)
+                filled.assign(first.begin(), first.end() - 1);
+            for (std::size_t index = 0; index < candidates.size(); index++)
+            {
+                int from[3], to[3];
+                range(candidates[index], from, to);
+                for (int k = from[2]; k <= to[2]; k++)
+                    for (int j = from[1]; j <= to[1]; j++)
+                        for (int i = from[0]; i <= to[0]; i++)
+                        {
+                            if (pass == 0)
+                                first[Index(i, j, k) + 1]++;
+                            else
+                                items[filled[Index(i, j, k)]++] = std::uint32_t(index);
+                        }
+            }
+        }
+    }
+};
+
+/// Where a ray along d from p meets the box lo..hi: the depths in and out (t0 > t1 when it misses).
+static void Slab(const Vector3d& p, const Vector3d& d, const double lo[3], const double hi[3], double& t0, double& t1)
+{
+    t0 = -HUGE_VAL;
+    t1 = HUGE_VAL;
+    for (int a = 0; a < 3; a++)
+    {
+        if (d[a] == 0.0)
+        {
+            if ((p[a] < lo[a]) || (p[a] > hi[a]))
+            {
+                t0 = 1.0;
+                t1 = 0.0;
+                return;
+            }
+            continue;
+        }
+        double u = (lo[a] - p[a]) / d[a], v = (hi[a] - p[a]) / d[a];
+        if (u > v)
+            std::swap(u, v);
+        t0 = std::max(t0, u);
+        t1 = std::min(t1, v);
+    }
+}
+
+/// One run of a line in one state, from depth a to b relative to the sample point.
+struct Run final
+{
+    double a, b;
+    State state;
+    std::uint16_t material;
+    bool openA, openB; ///< ends at the window (or the domain's box) rather than at a face
+};
+
+/// A line's runs over a window; each worker has its own.
+struct Tracer final
+{
+    const std::vector<Candidate>* candidates;
+    const Bins* bins;
+    TraceThreadData* td;
+    std::vector<std::uint32_t> stamp;
+    std::uint32_t current = 0;
+    std::vector<std::uint8_t> inside;
+    std::vector<std::uint32_t> touched;
+    std::vector<std::pair<double, std::uint32_t>> hits;
+    std::vector<Run> runs;
+
+    Tracer(const std::vector<Candidate>& c, const Bins& b, TraceThreadData* t) :
+        candidates(&c), bins(&b), td(t), stamp(c.size(), 0), inside(c.size(), 0) {}
+
+    struct Chord final : RayRootQuery
+    {
+        double farDepth;
+        explicit Chord(double f) : farDepth(f) {}
+        bool Admit(ConstObjectPtr, double depth) const override { return IsFiniteIntersectionDepth(depth); }
+        bool AllRoots() const override { return true; }
+        bool PreciseBoundary() const override { return true; }
+        bool Segment(double& n, double& f) const override { n = 0.0; f = farDepth; return true; }
+    };
+
+    void Visit(std::uint32_t item, const Vector3d& q, const Vector3d& d, double length)
+    {
+        if (stamp[item] == current)
+            return;
+        stamp[item] = current;
+        const Candidate& c = (*candidates)[item];
+        double t0, t1;
+        Slab(q, d, c.lo, c.hi, t0, t1);
+        if ((t0 > t1) || (t1 < 0.0) || (t0 > length))
+            return;
+        if ((t0 <= 0.0) && Inside_Object(q, c.object, td))
+        {
+            inside[item] = 1;
+            touched.push_back(item);
+        }
+        Chord query(length);
+        TraceTicket ticket(1, 0.0);
+        Ray ray(ticket, q, d);
+        IStack stack(td->stackPool);
+        const RayRootQueryDisabled restore(ray);
+        ray.SetRootQuery(&query);
+        const IsoShadowWindow exactHits(td, 0.0, 0.0);
+        ray.SetFlags(Ray::OtherRay);
+        c.object->All_Intersections(ray, stack, td);
+        bool any = false;
+        for (; !stack->empty(); stack->pop())
+        {
+            const double depth = stack->top().Depth;
+            if ((depth > 0.0) && (depth < length))
+            {
+                hits.emplace_back(depth, item);
+                any = true;
+            }
+        }
+        if (any && (inside[item] == 0))
+            touched.push_back(item);
+    }
+
+    /// The runs of the line p + t d over t in [w0, w1]; the ends of the window are open ends.
+    void Trace(const Vector3d& p, const Vector3d& d, double w0, double w1, double sliver)
+    {
+        if (++current == 0)
+        {
+            std::fill(stamp.begin(), stamp.end(), 0);
+            current = 1;
+        }
+        hits.clear();
+        touched.clear();
+        runs.clear();
+        const Vector3d q = p + d * w0;
+        const double length = w1 - w0;
+        // the bins along the segment, in order (Amanatides and Woo)
+        const Bins& g = *bins;
+        int cell[3], stepDir[3];
+        double next[3], delta[3];
+        for (int a = 0; a < 3; a++)
+        {
+            cell[a] = g.Cell(q[a], a);
+            if (d[a] > 0.0)
+            {
+                stepDir[a] = 1;
+                next[a] = (g.lo[a] + (cell[a] + 1) * g.step - q[a]) / d[a];
+                delta[a] = g.step / d[a];
+            }
+            else if (d[a] < 0.0)
+            {
+                stepDir[a] = -1;
+                next[a] = (g.lo[a] + cell[a] * g.step - q[a]) / d[a];
+                delta[a] = -g.step / d[a];
+            }
+            else
+            {
+                stepDir[a] = 0;
+                next[a] = delta[a] = HUGE_VAL;
+            }
+        }
+        for (;;)
+        {
+            const std::size_t b = g.Index(cell[0], cell[1], cell[2]);
+            for (std::uint32_t at = g.first[b]; at < g.first[b + 1]; at++)
+                Visit(g.items[at], q, d, length);
+            const int a = (next[0] < next[1]) ? ((next[0] < next[2]) ? 0 : 2) : ((next[1] < next[2]) ? 1 : 2);
+            if (next[a] > length)
+                break;
+            cell[a] += stepDir[a];
+            if ((cell[a] < 0) || (cell[a] >= g.n[a]))
+                break;
+            next[a] += delta[a];
+        }
+        std::sort(hits.begin(), hits.end());
+
+        int members = 0, occluders = 0;
+        std::uint16_t memberMaterial = 0, opaqueMaterial = 0;
+        for (std::uint32_t item : touched)
+            if (inside[item])
+            {
+                const Candidate& c = (*candidates)[item];
+                if (c.role == Role::Member)
+                {
+                    if (members++ == 0)
+                        memberMaterial = c.material;
+                }
+                else if (occluders++ == 0)
+                    opaqueMaterial = c.material;
+            }
+        const auto state = [&]() { return (occluders > 0) ? State::Opaque : ((members > 0) ? State::Member : State::Air); };
+        const auto material = [&](State s) { return (s == State::Opaque) ? opaqueMaterial : ((s == State::Member) ? memberMaterial : std::uint16_t(0)); };
+        State now = state();
+        runs.push_back(Run{ w0, w1, now, material(now), true, true });
+        for (const auto& hit : hits)
+        {
+            const Candidate& c = (*candidates)[hit.second];
+            std::uint8_t& in = inside[hit.second];
+            in ^= 1;
+            int& count = (c.role == Role::Member) ? members : occluders;
+            count += in ? 1 : -1;
+            if (in && (count == 1))
+                ((c.role == Role::Member) ? memberMaterial : opaqueMaterial) = c.material;
+            const State after = state();
+            if (after == now)
+                continue;
+            const double at = w0 + hit.first;
+            runs.back().b = at;
+            runs.back().openB = false;
+            runs.push_back(Run{ at, w1, after, material(after), false, true });
+            now = after;
+        }
+        for (std::uint32_t item : touched)
+            inside[item] = 0;
+        // a run thinner than the faces' own precision (two touching faces) is no run: it joins the run before it, and
+        // runs of one state then join
+        std::size_t kept = 0;
+        for (std::size_t r = 0; r < runs.size(); r++)
+        {
+            const Run& run = runs[r];
+            const bool sliverRun = (run.b - run.a < sliver) && !run.openA && !run.openB;
+            if ((kept > 0) && (sliverRun || (runs[kept - 1].state == run.state)))
+            {
+                runs[kept - 1].b = run.b;
+                runs[kept - 1].openB = run.openB;
+                continue;
+            }
+            runs[kept++] = run;
+        }
+        runs.resize(kept);
+    }
+};
+
+/// The member and occluder materials a voxel saw most of, by line length.
+struct Votes final
+{
+    static constexpr int kSlots = 4;
+    std::uint16_t material[kSlots];
+    double weight[kSlots];
+    int used = 0;
+    void Add(std::uint16_t m, double w)
+    {
+        for (int s = 0; s < used; s++)
+            if (material[s] == m)
+            {
+                weight[s] += w;
+                return;
+            }
+        if (used < kSlots)
+        {
+            material[used] = m;
+            weight[used++] = w;
+            return;
+        }
+        int least = 0;
+        for (int s = 1; s < kSlots; s++)
+            if (weight[s] < weight[least])
+                least = s;
+        if (w > weight[least])
+        {
+            material[least] = m;
+            weight[least] = w;
+        }
+    }
+    int Top() const
+    {
+        int best = -1;
+        for (int s = 0; s < used; s++)
+            if ((best < 0) || (weight[s] > weight[best]))
+                best = s;
+        return (best < 0) ? -1 : int(material[best]);
+    }
+};
+
+static const TEXTURE* FirstTexture(ConstObjectPtr object)
+{
+    if (object == nullptr)
+        return nullptr;
+    if (object->Texture != nullptr)
+        return object->Texture;
+    if (const CompoundObject* compound = dynamic_cast<const CompoundObject*>(object))
+        for (ConstObjectPtr child : compound->children)
+            if (const TEXTURE* texture = FirstTexture(child))
+                return texture;
+    return nullptr;
+}
+
+static bool PlainColour(const PIGMENT* pigment, MathColour& colour)
+{
+    if (pigment == nullptr)
+        return false;
+    if (pigment->Type == PLAIN_PATTERN)
+    {
+        colour = pigment->colour.colour();
+        return true;
+    }
+    if (const ColourBlendMap* map = dynamic_cast<const ColourBlendMap*>(pigment->Blend_Map.get()))
+    {
+        if (map->Blend_Map_Entries.empty())
+            return false;
+        colour = MathColour(0.0);
+        for (const ColourBlendMap::Entry& entry : map->Blend_Map_Entries)
+            colour += entry.Vals.colour();
+        colour /= double(map->Blend_Map_Entries.size());
+        return true;
+    }
+    return false;
+}
+
+struct Builder final
+{
+    std::shared_ptr<SceneData> scene;
+    TraceThreadData* td;
+    PreparationProgress* progress;
+    const std::function<void()>& cooperate;
+    std::vector<std::unique_ptr<TraceThreadData>> helpers;
+    std::size_t threads;
+
+    Builder(std::shared_ptr<SceneData> s, TraceThreadData* t, const std::function<void()>& c) :
+        scene(s), td(t), progress(t->preparationProgress), cooperate(c)
+    {
+        threads = std::max(1u, scene->workThreads);
+        for (std::size_t worker = 1; worker < threads; worker++)
+            helpers.emplace_back(new TraceThreadData(scene, worker, false));
+    }
+    ~Builder()
+    {
+        for (const auto& helper : helpers)
+            td->Stats() += helper->Stats();
+    }
+    TraceThreadData* Thread(std::size_t worker) const { return (worker == 0) ? td : helpers[worker - 1].get(); }
+    void Stop() const
+    {
+        if (scene->meshBuildCancelled && scene->meshBuildCancelled->load(std::memory_order_relaxed))
+            throw POV_EXCEPTION_CODE(kUserAbortErr);
+    }
+    template<typename Function>
+    void For(std::size_t count, const Function& function)
+    {
+        ParallelFor(count, threads, [&](std::size_t index, std::size_t worker)
+        {
+            Stop();
+            function(index, worker);
+        }, [&]() { if (cooperate) cooperate(); });
+    }
+    void Note(const std::string& text) const
+    {
+        if (progress != nullptr)
+            progress->Note(text, true);
+    }
+    void Warn(const std::string& text) const
+    {
+        if (progress != nullptr)
+            progress->Warn(text);
+    }
+
+    void Build(ScatteringFieldSettings& field, std::size_t fieldIndex);
+};
+
+static std::string Label(const ScatteringFieldSettings& field)
+{
+    return field.name.empty() ? ("the scattering_field at " + field.where) : ("scattering_field \"" + field.name + "\"");
+}
+
+void Builder::Build(ScatteringFieldSettings& field, std::size_t fieldIndex)
+{
+    const double mm = scene->mmPerUnit;
+    const std::string label = Label(field);
+    auto grid = std::make_shared<ScatteringFieldGrid>();
+
+    // the grid over the domain's box
+    double boxLo[3], boxHi[3];
+    {
+        Vector3d lo, hi;
+        Make_min_max_from_BBox(lo, hi, field.domain->BBox);
+        for (int a = 0; a < 3; a++)
+        {
+            boxLo[a] = lo[a];
+            boxHi[a] = hi[a];
+        }
+    }
+    const double volume = (boxHi[0] - boxLo[0]) * (boxHi[1] - boxLo[1]) * (boxHi[2] - boxLo[2]);
+    double step = (field.resolution > 0.0) ? field.resolution / mm : std::cbrt(volume / field.CellBudget());
+    double cells = 1.0;
+    for (int a = 0; a < 3; a++)
+        cells *= std::max(1.0, std::ceil((boxHi[a] - boxLo[a]) / step * (1.0 - 1e-9)));
+    if (cells > kMostVoxels)
+        throw POV_EXCEPTION_STRING((label + ": resolution " + std::to_string(field.resolution) + " mm makes " +
+                                    std::to_string(cells) + " voxels over its domain, more than 1e8; give a coarser resolution or a cells budget.").c_str());
+    grid->step = step;
+    grid->stepMM = step * mm;
+    for (int a = 0; a < 3; a++)
+    {
+        // a budget's cube root lands a hair past a whole count, which is not one more voxel
+        grid->size[a] = std::max(1, int(std::ceil((boxHi[a] - boxLo[a]) / step * (1.0 - 1e-9))));
+        grid->lower[a] = 0.5 * (boxLo[a] + boxHi[a]) - 0.5 * grid->size[a] * step;
+        boxLo[a] = grid->lower[a];
+        boxHi[a] = grid->lower[a] + grid->size[a] * step;
+    }
+    const std::size_t count = grid->Count();
+    const int nx = grid->size[0], ny = grid->size[1], nz = grid->size[2];
+
+    // candidates: the main view's objects whose box centre lies inside the domain
+    std::vector<Candidate> candidates;
+    std::vector<Material> materials;
+    std::map<std::tuple<int, long, long, long, long, long, long, long>, std::uint16_t> materialIndex;
+    bool warnedColour = false;
+    const auto colourOf = [&](const TEXTURE* texture, MathColour& colour, ConstObjectPtr object)
+    {
+        if ((texture != nullptr) && PlainColour(texture->Pigment, colour))
+            return;
+        colour = MathColour(0.8);
+        if (!warnedColour)
+            Warn(label + ": " + (object->source ? "the object at " + *object->source : std::string("an object")) +
+                 " has no plain pigment; the field averages it as grey 0.8.");
+        warnedColour = true;
+    };
+    // a union or merge that stayed whole (inside CSG, or with Split_Unions off) takes part child by child: its children
+    // are separate bodies to the splat, which counts overlaps itself, and a child each keeps the bins small
+    struct Leaf final
+    {
+        ObjectPtr object;
+        const TEXTURE* texture;
+        const Interior* interior;
+    };
+    std::vector<Leaf> leaves;
+    const std::function<void(ObjectPtr, const TEXTURE*, const Interior*)> flatten = [&](ObjectPtr object, const TEXTURE* texture,
+                                                                                         const Interior* interior)
+    {
+        if (Test_Flag(object, INFINITE_FLAG) || (object->Type & LIGHT_SOURCE_OBJECT) || !object->scatteringFieldMember)
+            return;
+        if (object->Texture != nullptr)
+            texture = object->Texture;
+        if (object->interior != nullptr)
+            interior = object->interior.get();
+        CSGUnion* csg = dynamic_cast<CSGUnion*>(object);
+        if ((csg != nullptr) && object->Clip.empty() && !Test_Flag(object, INVERTED_FLAG) && !object->surfaceLight)
+        {
+            for (ObjectPtr child : csg->children)
+                flatten(child, texture, interior);
+            return;
+        }
+        leaves.push_back(Leaf{ object, (texture != nullptr) ? texture : FirstTexture(object), interior });
+    };
+    for (ObjectPtr object : scene->GetPreparedSet(0).objects)
+        flatten(object, nullptr, nullptr);
+    for (const Leaf& leaf : leaves)
+    {
+        ObjectPtr object = leaf.object;
+        if (field.members.specified && !MatchesTags(object->tags, field.members))
+            continue;
+        Vector3d lo, hi;
+        Make_min_max_from_BBox(lo, hi, object->BBox);
+        if (!((hi - lo).length() < BOUND_HUGE))
+            continue;
+        const Vector3d centre = 0.5 * (lo + hi);
+        if (!Inside_Object(centre, field.domain, td))
+            continue;
+        if (object->surfaceLight)
+        {
+            grid->sources++;
+            continue;
+        }
+        const TEXTURE* texture = leaf.texture;
+        const FINISH* finish = (texture != nullptr) ? texture->Finish : nullptr;
+        Material m;
+        MathColour colour;
+        colourOf(texture, colour, object);
+        const double diffuse = (finish != nullptr) ? finish->Diffuse : 0.6;
+        m.role = ((finish != nullptr) && finish->UseSubsurface) ? Role::Member : Role::Occluder;
+        if ((m.role == Role::Member) && finish->SubsurfaceHasColour)
+        {
+            MathColour flesh = finish->SubsurfaceColour;
+            if (finish->SubsurfacePigment != nullptr)
+                PlainColour(finish->SubsurfacePigment, flesh);
+            colour = flesh;
+        }
+        for (int c = 0; c < kChannels; c++)
+        {
+            m.reflectance[c] = std::max(0.0, std::min(1.0, double(colour[c]) * diffuse));
+            if (m.role == Role::Member)
+                m.translucency[c] = std::max(0.0, double(finish->SubsurfaceTranslucency[c]));
+        }
+        if ((m.role == Role::Member) && (leaf.interior != nullptr) && (scene->legacyIorStack || scene->dielectrics))
+            m.eta = leaf.interior->IOR / scene->atmosphereIOR;
+        const auto q = [](double v, double unit) { return long(std::lround(v / unit)); };
+        const auto key = std::make_tuple(int(m.role), q(m.reflectance[0], 1.0 / 1024), q(m.reflectance[1], 1.0 / 1024),
+                                         q(m.reflectance[2], 1.0 / 1024), q(std::log(1e-6 + m.translucency[0]), 0.01),
+                                         q(std::log(1e-6 + m.translucency[1]), 0.01), q(std::log(1e-6 + m.translucency[2]), 0.01), q(m.eta, 1e-3));
+        auto found = materialIndex.find(key);
+        if (found == materialIndex.end())
+        {
+            if (materials.size() >= kMostMaterials)
+            {
+                // the nearest kept material of the same role
+                std::size_t best = 0;
+                double bestDistance = HUGE_VAL;
+                for (std::size_t k = 0; k < materials.size(); k++)
+                {
+                    if (materials[k].role != m.role)
+                        continue;
+                    double distance = std::fabs(materials[k].eta - m.eta);
+                    for (int c = 0; c < kChannels; c++)
+                        distance += std::fabs(materials[k].reflectance[c] - m.reflectance[c]) +
+                                    std::fabs(std::log(1e-6 + materials[k].translucency[c]) - std::log(1e-6 + m.translucency[c]));
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        best = k;
+                    }
+                }
+                found = materialIndex.emplace(key, std::uint16_t(best)).first;
+                if (bestDistance == HUGE_VAL)
+                {
+                    materials.push_back(std::move(m));
+                    found->second = std::uint16_t(materials.size() - 1);
+                }
+            }
+            else
+            {
+                materials.push_back(std::move(m));
+                found = materialIndex.emplace(key, std::uint16_t(materials.size() - 1)).first;
+            }
+        }
+        Material& kept = materials[found->second];
+        kept.objects++;
+        Candidate candidate;
+        candidate.object = object;
+        for (int a = 0; a < 3; a++)
+        {
+            candidate.lo[a] = lo[a];
+            candidate.hi[a] = hi[a];
+        }
+        candidate.material = found->second;
+        candidate.role = kept.role;
+        candidates.push_back(candidate);
+        (candidate.role == Role::Member ? grid->members : grid->occluders)++;
+    }
+    grid->materials = materials.size();
+    if (grid->members == 0)
+        Warn(label + " holds no member: no object with a subsurface finish has its box centre inside the domain.");
+
+    // the members' flesh, as method 2 inverts it at the member's relative index
+    for (Material& m : materials)
+    {
+        if (m.role != Role::Member)
+            continue;
+        const double eta = SubsurfaceBoundary::Quantise(m.eta);
+        std::shared_ptr<const SubsurfaceBoundary> shared;
+        std::unique_ptr<SubsurfaceBoundary> own;
+        const SubsurfaceBoundary* boundary = nullptr;
+        if (td->subsurfaceCache)
+            boundary = (shared = td->subsurfaceCache->Boundary(eta)).get();
+        else
+            boundary = (own.reset(new SubsurfaceBoundary(eta)), own.get());
+        MathColour reflectance;
+        for (int c = 0; c < kChannels; c++)
+            reflectance[c] = m.reflectance[c];
+        const PreciseMathColour albedo = boundary->GetReducedAlbedo(reflectance);
+        for (int c = 0; c < kChannels; c++)
+        {
+            if (!(m.translucency[c] > 0.0))
+                continue;
+            const double a = std::max(double(albedo[c]), kSubsurfaceAlbedoFloor);
+            m.sigmaS[c] = 1.0 / m.translucency[c];
+            m.sigmaA[c] = m.sigmaS[c] * (1.0 / a - 1.0);
+            // channels of one flesh share their table
+            bool shared = false;
+            for (int e = 0; e < c; e++)
+                shared = shared || (m.walls[e] && (m.sigmaS[e] == m.sigmaS[c]) && (m.sigmaA[e] == m.sigmaA[c]));
+            if (!shared)
+                m.walls[c].reset(new WallTable(m.sigmaS[c], m.sigmaA[c], m.eta));
+        }
+    }
+    const auto wallOf = [&](const Material& m, int c) -> WallTable*
+    {
+        if (!(m.translucency[c] > 0.0))
+            return nullptr;
+        for (int e = 0; e <= c; e++)
+            if (m.walls[e] && (m.walls[e]->SigmaS() == m.sigmaS[c]) && (m.walls[e]->SigmaA() == m.sigmaA[c]))
+                return m.walls[e].get();
+        return nullptr;
+    };
+
+    // which voxels are the domain's: centre inside it and not inside a field nested in it
+    std::vector<ObjectPtr> nested;
+    for (const auto& other : scene->scatteringFields)
+    {
+        if (other.get() == &field)
+            continue;
+        const BoundingBox& b = other->domain->BBox;
+        const Vector3d otherLo(b.lowerLeft), otherHi = otherLo + Vector3d(b.size);
+        const Vector3d centre = 0.5 * (otherLo + otherHi);
+        if ((b.size[0] * b.size[1] * b.size[2] < volume) && Inside_Object(centre, field.domain, td))
+            nested.push_back(other->domain);
+    }
+    grid->kind.assign(count, ScatteringVoxel::Outside);
+    const auto centreOf = [&](int i, int j, int k)
+    {
+        return Vector3d(grid->lower[0] + (i + 0.5) * step, grid->lower[1] + (j + 0.5) * step, grid->lower[2] + (k + 0.5) * step);
+    };
+    For(std::size_t(ny) * nz, [&](std::size_t row, std::size_t worker)
+    {
+        TraceThreadData* thread = Thread(worker);
+        const int j = int(row % ny), k = int(row / ny);
+        for (int i = 0; i < nx; i++)
+        {
+            const Vector3d p = centreOf(i, j, k);
+            bool in = Inside_Object(p, field.domain, thread);
+            for (ObjectPtr inner : nested)
+                in = in && !Inside_Object(p, inner, thread);
+            if (in)
+                grid->kind[grid->Index(i, j, k)] = ScatteringVoxel::Medium;
+        }
+    });
+
+    // the splat: per voxel, `samples` isotropic lines through random points in it, each traced until the runs over the
+    // voxel are closed by faces or reach the domain's box
+    Bins bins;
+    bins.Build(candidates, boxLo, boxHi);
+    std::vector<ChordSums> sums(count);
+    std::vector<std::int16_t> memberOf(count, -1), occluderOf(count, -1);
+    std::vector<std::unique_ptr<Tracer>> tracers(threads);
+    const double sliver = 1e-6 * step;
+    const std::uint64_t salt = Rng::Mix(0x5CA77E12ull + fieldIndex);
+    if (progress != nullptr)
+        progress->AddWork(std::size_t(ny) * nz);
+    For(std::size_t(ny) * nz, [&](std::size_t row, std::size_t worker)
+    {
+        if (!tracers[worker])
+            tracers[worker].reset(new Tracer(candidates, bins, Thread(worker)));
+        Tracer& tracer = *tracers[worker];
+        const int j = int(row % ny), k = int(row / ny);
+        for (int i = 0; i < nx; i++)
+        {
+            const std::size_t v = grid->Index(i, j, k);
+            if (grid->kind[v] == ScatteringVoxel::Outside)
+                continue;
+            Rng rng(salt ^ Rng::Mix(v + 1));
+            double s[ChordSums::kCount] = {};
+            Votes members, occluders;
+            const double vlo[3] = { grid->lower[0] + i * step, grid->lower[1] + j * step, grid->lower[2] + k * step };
+            const double vhi[3] = { vlo[0] + step, vlo[1] + step, vlo[2] + step };
+            for (int n = 0; n < field.samples; n++)
+            {
+                const Vector3d p(vlo[0] + rng() * step, vlo[1] + rng() * step, vlo[2] + rng() * step);
+                const double z = 2.0 * rng() - 1.0, phi = 2.0 * M_PI * rng(), r = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const Vector3d d(r * std::cos(phi), z, r * std::sin(phi));
+                double s0, s1, d0, d1;
+                Slab(p, d, vlo, vhi, s0, s1);
+                Slab(p, d, boxLo, boxHi, d0, d1);
+                s0 = std::min(s0, 0.0);
+                s1 = std::max(s1, 0.0);
+                double reachA = 2.0 * step, reachB = 2.0 * step;
+                for (;;)
+                {
+                    const double w0 = std::max(d0, s0 - reachA), w1 = std::min(d1, s1 + reachB);
+                    tracer.Trace(p, d, w0, w1, sliver);
+                    const Run* firstRun = nullptr;
+                    const Run* lastRun = nullptr;
+                    for (const Run& run : tracer.runs)
+                        if ((run.b > s0) && (run.a < s1))
+                        {
+                            if (firstRun == nullptr)
+                                firstRun = &run;
+                            lastRun = &run;
+                        }
+                    if (firstRun == nullptr)
+                        break;
+                    const bool widenA = firstRun->openA && (w0 > d0);
+                    const bool widenB = lastRun->openB && (w1 < d1);
+                    if (!widenA && !widenB)
+                        break;
+                    if (widenA)
+                        reachA *= 4.0;
+                    if (widenB)
+                        reachB *= 4.0;
+                }
+                const std::vector<Run>& runs = tracer.runs;
+                // a uniform point and direction meet the voxel along a chord in proportion to its length; weighting the
+                // line by the inverse of that chord makes every point of the voxel count alike
+                const double w = step / (s1 - s0);
+                for (std::size_t r = 0; r < runs.size(); r++)
+                {
+                    const Run& run = runs[r];
+                    if ((run.b <= s0) || (run.a >= s1))
+                        continue;
+                    const double ov = std::min(run.b, s1) - std::max(run.a, s0), l = run.b - run.a;
+                    const double ovmm = w * ov * mm, lmm = l * mm, share = w * ov / l;
+                    const bool closed = !run.openA && !run.openB;
+                    s[0] += ovmm;
+                    if ((r > 0) && (run.a > s0) && ((run.state == State::Member) != (runs[r - 1].state == State::Member)))
+                        s[3] += w;
+                    switch (run.state)
+                    {
+                        case State::Member:
+                            s[1] += ovmm;
+                            members.Add(run.material, ovmm);
+                            if (closed)
+                            {
+                                s[10] += ovmm;
+                                s[11] += share;
+                            }
+                            break;
+                        case State::Opaque:
+                            s[2] += ovmm;
+                            occluders.Add(run.material, ovmm);
+                            break;
+                        case State::Air:
+                            if (closed)
+                            {
+                                s[4] += ovmm;
+                                s[5] += share;
+                                s[6] += ovmm * lmm;
+                            }
+                            else
+                            {
+                                s[7] += ovmm;
+                                s[8] += share;
+                                s[9] += ovmm * lmm;
+                            }
+                            // the walls that close it are the voxel's walls too
+                            if ((r > 0) && (runs[r - 1].state == State::Member))
+                                members.Add(runs[r - 1].material, 0.5 * ovmm);
+                            if ((r + 1 < runs.size()) && (runs[r + 1].state == State::Member))
+                                members.Add(runs[r + 1].material, 0.5 * ovmm);
+                            break;
+                    }
+                }
+            }
+            float* out = sums[v].Data();
+            for (int q = 0; q < ChordSums::kCount; q++)
+                out[q] = float(s[q]);
+            memberOf[v] = std::int16_t(members.Top());
+            occluderOf[v] = std::int16_t(occluders.Top());
+        }
+        if (progress != nullptr)
+            progress->Advance();
+    });
+    tracers.clear();
+
+    // a voxel mostly inside occluders is one; the rest of the domain is medium
+    for (std::size_t v = 0; v < count; v++)
+        if ((grid->kind[v] == ScatteringVoxel::Medium) && (sums[v].length > 0.0f) && (sums[v].opaque > 0.5f * sums[v].length) &&
+            (occluderOf[v] >= 0))
+            grid->kind[v] = ScatteringVoxel::Opaque;
+
+    // each member material's mean member chord over the voxels it rules, for voxels that measured none
+    for (std::size_t v = 0; v < count; v++)
+        if ((memberOf[v] >= 0) && (grid->kind[v] != ScatteringVoxel::Outside))
+        {
+            materials[memberOf[v]].flesh += sums[v].flesh;
+            materials[memberOf[v]].fleshInverse += sums[v].fleshInverse;
+        }
+
+    // the field as a whole: every medium voxel's own lines, for the statistics
+    ChordSums total;
+    {
+        double t[ChordSums::kCount] = {};
+        for (std::size_t v = 0; v < count; v++)
+            if (grid->kind[v] == ScatteringVoxel::Medium)
+                for (int q = 0; q < ChordSums::kCount; q++)
+                    t[q] += sums[v].Data()[q];
+        for (int q = 0; q < ChordSums::kCount; q++)
+            total.Data()[q] = float(t[q]);
+    }
+
+    const char* dump = std::getenv("POV_SCATTERING_FIELD_DUMP");
+    std::vector<ChordSums> raw;
+    if ((dump != nullptr) && (*dump != '\0'))
+        raw = sums;
+
+    // pool each voxel's sums with its 26 neighbours': a voxel's few lines are a noisy measure of a structure about
+    // as large as it, and the pool is three voxels across
+    {
+        const auto pass = [&](int axis)
+        {
+            const int n = grid->size[axis];
+            const int other1 = (axis == 0) ? 1 : 0, other2 = (axis == 2) ? 1 : 2;
+            const std::size_t stride = (axis == 0) ? 1 : ((axis == 1) ? std::size_t(nx) : std::size_t(nx) * ny);
+            For(std::size_t(grid->size[other1]) * grid->size[other2], [&](std::size_t line, std::size_t)
+            {
+                int index[3];
+                index[axis] = 0;
+                index[other1] = int(line % grid->size[other1]);
+                index[other2] = int(line / grid->size[other1]);
+                const std::size_t base = grid->Index(index[0], index[1], index[2]);
+                std::vector<ChordSums> buffer(n);
+                for (int t = 0; t < n; t++)
+                    buffer[t] = sums[base + t * stride];
+                for (int t = 0; t < n; t++)
+                {
+                    float* out = sums[base + t * stride].Data();
+                    for (int q = 0; q < ChordSums::kCount; q++)
+                    {
+                        double total = buffer[t].Data()[q];
+                        if (t > 0)
+                            total += buffer[t - 1].Data()[q];
+                        if (t + 1 < n)
+                            total += buffer[t + 1].Data()[q];
+                        out[q] = float(total);
+                    }
+                }
+            });
+        };
+        pass(0);
+        pass(1);
+        pass(2);
+    }
+
+    // the material of a medium voxel that saw none: its neighbours' most common, else the field's
+    std::vector<std::size_t> ruled(materials.size(), 0);
+    for (std::size_t v = 0; v < count; v++)
+        if (memberOf[v] >= 0)
+            ruled[memberOf[v]]++;
+    int fieldMaterial = -1;
+    for (std::size_t m = 0; m < materials.size(); m++)
+        if ((materials[m].role == Role::Member) && ((fieldMaterial < 0) || (ruled[m] > ruled[fieldMaterial])))
+            fieldMaterial = int(m);
+    std::vector<std::int16_t> materialOf(count, -1);
+    for (int k = 0; k < nz; k++)
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++)
+            {
+                const std::size_t v = grid->Index(i, j, k);
+                if (grid->kind[v] != ScatteringVoxel::Medium)
+                    continue;
+                int m = memberOf[v];
+                if (m < 0)
+                {
+                    Votes near;
+                    for (int c = -1; c <= 1; c++)
+                        for (int b = -1; b <= 1; b++)
+                            for (int a = -1; a <= 1; a++)
+                            {
+                                const int x = i + a, y = j + b, z = k + c;
+                                if ((x < 0) || (y < 0) || (z < 0) || (x >= nx) || (y >= ny) || (z >= nz))
+                                    continue;
+                                const int n = memberOf[grid->Index(x, y, z)];
+                                if (n >= 0)
+                                    near.Add(std::uint16_t(n), 1.0);
+                            }
+                    m = (near.Top() >= 0) ? near.Top() : fieldMaterial;
+                }
+                materialOf[v] = std::int16_t(m);
+            }
+
+    // the walls each voxel's thickness reads, walked once per node of each flesh's table, in parallel
+    const auto thicknessOf = [&](std::size_t v, const Material& m)
+    {
+        const Structure s = scattering::Measure(sums[v]);
+        if (s.fleshChord > 0.0)
+            return 0.5 * s.fleshChord;
+        if (m.fleshInverse > 0.0)
+            return 0.5 * m.flesh / m.fleshInverse;
+        return 0.25 * grid->stepMM;
+    };
+    {
+        std::vector<std::pair<WallTable*, int>> todo;
+        std::vector<int> nodes;
+        for (std::size_t v = 0; v < count; v++)
+        {
+            if ((grid->kind[v] != ScatteringVoxel::Medium) || (materialOf[v] < 0))
+                continue;
+            Material& m = materials[materialOf[v]];
+            const double t = thicknessOf(v, m);
+            for (int c = 0; c < kChannels; c++)
+                if (WallTable* table = wallOf(m, c))
+                {
+                    nodes.clear();
+                    table->Need(t, nodes);
+                    for (int node : nodes)
+                        todo.emplace_back(table, node);
+                }
+        }
+        For(todo.size(), [&](std::size_t index, std::size_t) { todo[index].first->Walk(todo[index].second); });
+    }
+
+    // the averaged medium of each voxel
+    for (int c = 0; c < kChannels; c++)
+    {
+        grid->D[c].assign(count, 0.0f);
+        grid->sigmaA[c].assign(count, 0.0f);
+        grid->albedo[c].assign(count, 0.0f);
+    }
+    For(std::size_t(ny) * nz, [&](std::size_t row, std::size_t)
+    {
+        const int j = int(row % ny), k = int(row / ny);
+        for (int i = 0; i < nx; i++)
+        {
+            const std::size_t v = grid->Index(i, j, k);
+            if (grid->kind[v] == ScatteringVoxel::Opaque)
+            {
+                const Material& o = materials[occluderOf[v]];
+                for (int c = 0; c < kChannels; c++)
+                    grid->albedo[c][v] = float(o.reflectance[c]);
+                continue;
+            }
+            if (grid->kind[v] != ScatteringVoxel::Medium)
+                continue;
+            const Structure s = scattering::Measure(sums[v]);
+            const Material* m = (materialOf[v] >= 0) ? &materials[materialOf[v]] : nullptr;
+            for (int c = 0; c < kChannels; c++)
+            {
+                Medium medium;
+                if ((m == nullptr) || ((sums[v].solid <= 0.0f) && !s.closed))
+                    medium = scattering::FreeFlight(s.m1, s.m2);
+                else if (!(s.m1 > 0.0))
+                {
+                    // flesh with no air: the flesh's own diffusion, or a channel that carries no light inside
+                    if (m->translucency[c] > 0.0)
+                        medium = scattering::Flesh(m->sigmaS[c], m->sigmaA[c], field.reachScale);
+                    else
+                    {
+                        medium.D = 1e-3 * grid->stepMM;
+                        medium.sigmaA = 1.0 / grid->stepMM;
+                    }
+                }
+                else
+                {
+                    const double t = thicknessOf(v, *m);
+                    const WallTable* table = wallOf(*m, c);
+                    const WallResponse wall = table ? table->At(t) : scattering::OpaqueWall(m->reflectance[c]);
+                    medium = scattering::Average(s.m1, s.m2, wall, t, field.reachScale);
+                }
+                if (!(medium.D > 0.0))
+                    medium.D = grid->stepMM / 3.0;
+                grid->D[c][v] = float(medium.D);
+                grid->sigmaA[c][v] = float(medium.sigmaA);
+            }
+        }
+    });
+    for (std::size_t v = 0; v < count; v++)
+    {
+        grid->mediumVoxels += (grid->kind[v] == ScatteringVoxel::Medium);
+        grid->opaqueVoxels += (grid->kind[v] == ScatteringVoxel::Opaque);
+    }
+
+    const Structure whole = scattering::Measure(total);
+    grid->buildPeakBytes = double(grid->Bytes()) + double(count) * (sizeof(ChordSums) * (raw.empty() ? 1 : 2) + 3 * sizeof(std::int16_t)) +
+                           double(bins.first.capacity() + bins.items.capacity()) * sizeof(std::uint32_t);
+    char line[512];
+    std::snprintf(line, sizeof(line), "Scattering field %s: %dx%dx%d voxels of %.3g mm, %lu medium, %lu opaque; %lu members "
+                  "(%lu materials), %lu occluders, %lu sources; %.1f MiB (%.1f MiB while built)",
+                  field.name.empty() ? field.where.c_str() : ("\"" + field.name + "\"").c_str(), nx, ny, nz, grid->stepMM,
+                  (unsigned long)grid->mediumVoxels, (unsigned long)grid->opaqueVoxels, (unsigned long)grid->members,
+                  (unsigned long)materials.size(), (unsigned long)grid->occluders, (unsigned long)grid->sources,
+                  grid->Bytes() / 1048576.0, grid->buildPeakBytes / 1048576.0);
+    Note(line);
+    if (fieldMaterial >= 0)
+    {
+        const Material& m = materials[fieldMaterial];
+        const double t = (whole.fleshChord > 0.0) ? 0.5 * whole.fleshChord : 0.25 * grid->stepMM;
+        double reach[kChannels];
+        for (int c = 0; c < kChannels; c++)
+        {
+            const WallResponse wall = (m.translucency[c] > 0.0) ? scattering::WalkWall(m.sigmaS[c], m.sigmaA[c], m.eta, t, WallTable::kPhotons, 1)
+                                                                : scattering::OpaqueWall(m.reflectance[c]);
+            reach[c] = scattering::Average(whole.m1, whole.m2, wall, t, field.reachScale).Reach();
+        }
+        std::snprintf(line, sizeof(line), "Scattering field %s: member fraction %.3f, faces %.3g/mm, air chord %.3g mm (rms %.3g), "
+                      "member chord %.3g mm; reach %.3g, %.3g, %.3g mm%s",
+                      field.name.empty() ? field.where.c_str() : ("\"" + field.name + "\"").c_str(), whole.f, whole.surface,
+                      whole.m1, std::sqrt(whole.m2), whole.fleshChord, reach[0], reach[1], reach[2],
+                      (field.reachScale != 1.0) ? (" at reach_scale " + std::to_string(field.reachScale) + ", an exaggeration").c_str() : "");
+        Note(line);
+    }
+
+    if (!raw.empty())
+    {
+        const std::string base = std::string(dump) + "/field-" + std::to_string(fieldIndex);
+        if (FILE* f = std::fopen((base + ".json").c_str(), "w"))
+        {
+            std::fprintf(f, "{\"name\": \"%s\", \"size\": [%d, %d, %d], \"lower\": [%.17g, %.17g, %.17g], \"step\": %.17g, "
+                         "\"step_mm\": %.17g, \"mm_per_unit\": %.17g, \"samples\": %d, \"reach_scale\": %.17g, \"materials\": [",
+                         field.name.c_str(), nx, ny, nz, grid->lower[0], grid->lower[1], grid->lower[2], step, grid->stepMM, mm,
+                         field.samples, field.reachScale);
+            for (std::size_t m = 0; m < materials.size(); m++)
+            {
+                const Material& x = materials[m];
+                std::fprintf(f, "%s{\"member\": %s, \"objects\": %lu, \"eta\": %.17g, \"reflectance\": [%.17g, %.17g, %.17g], "
+                             "\"translucency\": [%.17g, %.17g, %.17g], \"sigma_s\": [%.17g, %.17g, %.17g], \"sigma_a\": [%.17g, %.17g, %.17g]}",
+                             m ? ", " : "", (x.role == Role::Member) ? "true" : "false", (unsigned long)x.objects, x.eta,
+                             x.reflectance[0], x.reflectance[1], x.reflectance[2], x.translucency[0], x.translucency[1], x.translucency[2],
+                             x.sigmaS[0], x.sigmaS[1], x.sigmaS[2], x.sigmaA[0], x.sigmaA[1], x.sigmaA[2]);
+            }
+            std::fprintf(f, "], \"arrays\": [\"sums f32 x12\", \"kind u8\", \"material i16\", \"D f32 x3\", \"sigma_a f32 x3\"]}\n");
+            std::fclose(f);
+        }
+        if (FILE* f = std::fopen((base + ".bin").c_str(), "wb"))
+        {
+            std::fwrite(raw.data(), sizeof(ChordSums), count, f);
+            std::fwrite(grid->kind.data(), sizeof(ScatteringVoxel), count, f);
+            std::fwrite(materialOf.data(), sizeof(std::int16_t), count, f);
+            for (int c = 0; c < kChannels; c++)
+                std::fwrite(grid->D[c].data(), sizeof(float), count, f);
+            for (int c = 0; c < kChannels; c++)
+                std::fwrite(grid->sigmaA[c].data(), sizeof(float), count, f);
+            std::fclose(f);
+        }
+    }
+    field.grid = grid;
+}
+
+}
+
+void PrepareScatteringFields(TraceThreadData *td, const std::function<void()>& cooperate)
+{
+    const auto scene = std::const_pointer_cast<SceneData>(td->GetSceneData());
+    if (scene->scatteringFields.empty())
+        return;
+    if (td->preparationProgress)
+        td->preparationProgress->Begin("fields", 0);
+    Builder builder(scene, td, cooperate);
+    for (std::size_t index = 0; index < scene->scatteringFields.size(); index++)
+        builder.Build(*scene->scatteringFields[index], index);
+    if (td->preparationProgress)
+        td->preparationProgress->End();
+}
+
+}
+// end of namespace pov

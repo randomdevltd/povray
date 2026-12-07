@@ -1,0 +1,116 @@
+// The scattering field's averaged medium against the Python proof (tools/scattering-field): the wall walk repeats
+// mc_bricks.cpp's wall mode photon for photon, the averaging rule repeats homogenise.py's effective_medium, and the
+// wall table's interpolation stays close to a direct walk.
+#include "core/lighting/scatteringmedium.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace
+{
+
+int failures = 0;
+
+void Check(const char* what, double got, double want, double tolerance)
+{
+    const double scale = std::max(1e-12, std::fabs(want));
+    if (!(std::fabs(got - want) <= tolerance * scale))
+    {
+        std::fprintf(stderr, "scattering_medium: %s is %.9g, expected %.9g (relative tolerance %g)\n", what, got, want, tolerance);
+        failures++;
+    }
+}
+
+}
+
+int main()
+{
+    using namespace pov::scattering;
+    // mc_bricks mode=wall eta=1.5 photons=20000 seed=3 and the sigma_s, sigma_a, thickness below; its JSON prints six
+    // significant digits, so the walk must agree to that
+    struct Case { double sigmaS, sigmaA, thickness, specular, reflected, transmitted, absorbed, rho2, cosR, cosT, cosS, track; };
+    const Case cases[] = {
+        { 10.0, 0.05, 1.2, 0.08845, 0.7007, 0.10285, 0.19645, 0.490129, -0.468684, 0.473861, 0.448682, 0.194801 },
+        { 1.0, 0.004, 1.2, 0.08845, 0.43635, 0.54035, 0.0233, 7.38215, -0.456415, 0.671754, 0.448682, 0.0211893 },
+        { 0.5, 0.001, 0.7, 0.08845, 0.27065, 0.72665, 0.0027, 8.30687, -0.335236, 0.872992, 0.448682, 0.00312499 },
+    };
+    for (const Case& c : cases)
+    {
+        const WallResponse r = WalkWall(c.sigmaS, c.sigmaA, 1.5, c.thickness, 20000, 3);
+        Check("specular", r.specular, c.specular, 1e-5);
+        Check("reflected", r.specular + r.diffuse, c.reflected, 1e-5);
+        Check("transmitted", r.transmitted, c.transmitted, 1e-5);
+        Check("absorbed, counted", r.absorbedCount, c.absorbed, 1e-5);
+        Check("absorbed, by track", r.absorbed, c.track, 1e-5);
+        Check("rho2", r.rho2, c.rho2, 1e-5);
+        Check("cos_r", r.cosR, c.cosR, 1e-5);
+        Check("cos_t", r.cosT, c.cosT, 1e-5);
+        Check("cos_s", r.cosS, c.cosS, 1e-5);
+    }
+
+    // homogenise.effective_medium({air_m1: 9, air_m2: 120}, wall) for the first two walls above
+    {
+        WallResponse w;
+        w.specular = 0.08845; w.diffuse = 0.7007 - 0.08845; w.transmitted = 0.10285; w.absorbed = 0.19645;
+        w.rho2 = 0.490129; w.cosR = -0.468684; w.cosT = 0.473861; w.cosS = 0.448682;
+        const Medium m = Average(9.0, 120.0, w, 1.2);
+        Check("albedo", m.albedo, 0.80355, 1e-12);
+        Check("g", m.g, -0.24706521342791357, 1e-12);
+        Check("sigma_a", m.sigmaA, 0.02182777777777778, 1e-12);
+        Check("D", m.D, 1.7367806072952445, 1e-12);
+        Check("reach", m.Reach(), 8.920058831529051, 1e-12);
+        Check("reach at reach_scale 2", Average(9.0, 120.0, w, 1.2, 2.0).Reach(), 2.0 * 8.920058831529051, 1e-12);
+    }
+    {
+        WallResponse w;
+        w.specular = 0.08845; w.diffuse = 0.43635 - 0.08845; w.transmitted = 0.54035; w.absorbed = 0.0233;
+        w.rho2 = 7.38215; w.cosR = -0.456415; w.cosT = 0.671754; w.cosS = 0.448682;
+        const Medium m = Average(9.0, 120.0, w, 1.2);
+        Check("g (clear)", m.g, 0.24969941466161563, 1e-12);
+        Check("D (clear)", m.D, 3.3289332670855214, 1e-12);
+        Check("reach (clear)", m.Reach(), 35.8588071701212, 1e-12);
+    }
+
+    // the table between its nodes against a direct walk at the same thickness (both at the table's photon count)
+    {
+        WallTable table(10.0, 0.05, 1.5);
+        const double thicknesses[] = { 0.37, 1.2, 2.9 };
+        std::vector<int> todo;
+        for (double t : thicknesses)
+            table.Need(t, todo);
+        for (int k : todo)
+            table.Walk(k);
+        for (double t : thicknesses)
+        {
+            if (!table.Ready(t))
+            {
+                std::fprintf(stderr, "scattering_medium: the table is not ready at %g mm\n", t);
+                failures++;
+                continue;
+            }
+            const WallResponse a = table.At(t), b = WalkWall(10.0, 0.05, 1.5, t, WallTable::kPhotons, 99);
+            Check("table transmitted", a.transmitted, b.transmitted, 0.04);
+            Check("table absorbed", a.absorbed, b.absorbed, 0.03);
+            Check("table diffuse", a.diffuse, b.diffuse, 0.02);
+            Check("table rho2", a.rho2, b.rho2, 0.06);
+            const Medium ma = Average(9.0, 120.0, a, t), mb = Average(9.0, 120.0, b, t);
+            Check("table reach", ma.Reach(), mb.Reach(), 0.02);
+        }
+    }
+
+    // chord moments from length-weighted sums: chords of 2 and 6 mm, one each, every point of them sampled once
+    {
+        ChordSums s;
+        s.length = s.air = 8.0f;
+        s.airInverse = 2.0f / 2.0f + 6.0f / 6.0f;
+        s.airSquare = 2.0f * 2.0f + 6.0f * 6.0f;
+        const Structure m = Measure(s);
+        Check("m1", m.m1, 4.0, 1e-6);
+        Check("m2", m.m2, 20.0, 1e-6);
+    }
+
+    if (failures == 0)
+        std::printf("scattering_medium: ok\n");
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

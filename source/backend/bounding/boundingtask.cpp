@@ -67,6 +67,7 @@
 #include "core/shape/csg.h"
 #include "core/material/media.h"
 #include "core/lighting/bounceprepare.h"
+#include "core/lighting/scatteringfield.h"
 #include "core/shape/mesh.h"
 #include "core/support/parallel.h"
 #include "core/support/preparationprogress.h"
@@ -415,6 +416,8 @@ void MeshBuildTask::Run()
             const std::size_t units = bounce_prepare::BounceUnits(*sceneData);
             plan.push_back(units > 0 ? "bounce:" + std::to_string(units) : std::string("bounce"));
         }
+        if (!sceneData->scatteringFields.empty())
+            plan.push_back("fields:" + std::to_string(sceneData->scatteringFields.size()));
         progress.Plan(plan);
     }
 
@@ -958,6 +961,7 @@ void FieldPreparationTask::Run()
     progress.End();
     PrepareLightFields(&finalFields, cooperateFields);
     PrepareVolumeBounceLightFields(&finalFields, cooperateFields);
+    PrepareScatteringFields(&finalFields, cooperateFields);
     cooperateFields();
     if (sceneData->preparedCaches != nullptr)
     {

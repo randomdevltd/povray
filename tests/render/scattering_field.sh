@@ -38,6 +38,14 @@ accepts full 'scattering_field { "pile" domain { box { -2, 2 } } members tagged 
 scattering_field { domain { sphere { 10, 1 } } model ordinates orders 6 directions 26 cells 20000 }
 box { -1, 1 } union { sphere { 0, 0.5 } sphere { 1, 0.2 } scattering_field { member off } }'
 flat full.pov | grep -F "does not carry light through it yet" >/dev/null || fail "no warning that the field carries no light yet"
+# the field builds its voxel grid after the bounds: a subsurface sphere is its member, a plain box its occluder
+accepts built 'scattering_field { "pile" domain { box { -2, 2 } } cells 4096 samples 4 }
+sphere { 0, 1 pigment { rgb 0.8 } finish { subsurface { translucency 0.5 } } }
+box { <1.2, -0.5, -0.5>, <1.9, 0.5, 0.5> pigment { rgb 0.5 } }'
+for language in pov pov4; do
+    flat built.$language | grep -F 'Scattering field "pile": 16x16x16 voxels' >/dev/null || { cat built.$language.log; fail "no grid built in $language"; }
+    flat built.$language | grep -F '1 members (2 materials), 1 occluders, 0 sources' >/dev/null || { cat built.$language.log; fail "members and occluders miscounted in $language"; }
+done
 
 rejects no_domain 'needs a domain' 'scattering_field { model diffusion }'
 rejects both_sizes 'resolution or cells, not both' 'scattering_field { domain { box { -2, 2 } } resolution 2 cells 1000 }'

@@ -71,3 +71,18 @@ leaves within -4% to +9% at the top and bottom of the canopy; the ordinates cons
 takes the beam lost across it, orders run until the light still scattering is below 1e-6). Light scattered once
 leaves the top 12-18% low in the ordinates' coarse 26 directions; the field does not carry that order, which
 the renderer traces directly.
+
+## The renderer against this proof
+
+`engine_check.py` builds the same running-bond pile as a scene (10 x 12 x 10 hollow bricks, 8 mm voxels, 16 splat
+lines per voxel), runs the renderer with `POV_SCATTERING_FIELD_DUMP=<dir>` so it writes its voxel grid there, and
+compares (`engine_check.py "<povray command>" <dir> white|translucent|clear`):
+
+- the splat: the renderer's lines over the pile's interior voxels against `splat` over the periodic tile;
+- the averaged medium of sample voxels against `effective_medium` on their own pooled measurements.
+
+The renderer weights each splat line by the inverse of its chord through the voxel (a random point and direction
+meet a voxel along a chord in proportion to its length; unweighted, a voxel's centre counts most, which biased a
+grid commensurate with the brick pitch by 4-5%). Walls take their absorption as sigma_a times the path walked
+inside (`wall_response(track=True)`): the same expectation as counting absorbed photons, with far less noise in
+clear flesh, which absorbs a few photons in ten thousand per wall.

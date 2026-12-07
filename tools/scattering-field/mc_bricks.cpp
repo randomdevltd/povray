@@ -288,7 +288,9 @@ static int Walk(const Pile& p, State& s, Rng& rng, Tally& t, const Binner& bin, 
     return 3;
 }
 
-struct Response { double specular, diffuse, transmitted, absorbed, rho2, cosR, cosT, cosS, unfinished; };
+// absorbedTrack: the absorption as sigma_a times the path walked inside, the same expectation as counting absorbed photons
+// with far less noise where little is absorbed
+struct Response { double specular, diffuse, transmitted, absorbed, rho2, cosR, cosT, cosS, unfinished, absorbedTrack; };
 
 // Diffuse-incidence response of one flat wall of the pile's flesh, by the same walk.
 static Response WallResponse(const Pile& like, double thickness, long photons, uint64_t seed)
@@ -303,7 +305,7 @@ static Response WallResponse(const Pile& like, double thickness, long photons, u
     Tally t;
     Binner none;
     none.count = 0;
-    Response r = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    Response r = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (long k = 0; k < photons; k++)
     {
         Rng rng(seed * 1000003ull + (uint64_t)k);
@@ -332,6 +334,7 @@ static Response WallResponse(const Pile& like, double thickness, long photons, u
     r.cosT /= std::max(1.0, r.transmitted);
     r.rho2 /= std::max(1.0, r.diffuse + r.transmitted);
     r.specular /= photons; r.diffuse /= photons; r.transmitted /= photons; r.absorbed /= photons;
+    r.absorbedTrack = w.sigmaA * t.solidPath / photons;
     return r;
 }
 
@@ -360,8 +363,9 @@ int main(int argc, char** argv)
     {
         Response r = WallResponse(p, num("thickness", wall), photons, seed);
         std::printf("{\"specular\": %.6g, \"reflected\": %.6g, \"transmitted\": %.6g, \"absorbed\": %.6g, \"rho2\": %.6g, "
-                    "\"cos_r\": %.6g, \"cos_t\": %.6g, \"cos_s\": %.6g, \"unfinished\": %.6g}\n",
-                    r.specular, r.specular + r.diffuse, r.transmitted, r.absorbed, r.rho2, r.cosR, r.cosT, r.cosS, r.unfinished / photons);
+                    "\"cos_r\": %.6g, \"cos_t\": %.6g, \"cos_s\": %.6g, \"unfinished\": %.6g, \"absorbed_track\": %.6g}\n",
+                    r.specular, r.specular + r.diffuse, r.transmitted, r.absorbed, r.rho2, r.cosR, r.cosT, r.cosS, r.unfinished / photons,
+                    r.absorbedTrack);
         return 0;
     }
     {
