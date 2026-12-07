@@ -10291,6 +10291,14 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
             return false;
     }
     const double radiusSqr = Sqr(radius);
+    struct GatheredCell final
+    {
+        Vector3d coords;
+        SubsurfaceCellKey key;
+        const SubsurfaceCell **known;              ///< this thread's entry for the cell, set once it is ready
+        std::shared_ptr<SubsurfaceCell> building;  ///< a cell another thread is building, waited on after this one's own
+    };
+    std::vector<GatheredCell> gathered;
     for (double cx = lo[X]; cx <= hi[X]; cx++)
     for (double cy = lo[Y]; cy <= hi[Y]; cy++)
     for (double cz = lo[Z]; cz <= hi[Z]; cz++)
@@ -10314,41 +10322,57 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
         key.camera = cloud.map ? 0 : ssltCameraId;
         key.view = cloud.radiosity ? threadData->subsurfaceCache->View() : 0;
         key.photonShot = cloud.photons ? threadData->subsurfaceCache->PhotonShot() : 0;
-        const SubsurfaceCell *&known = ssltCells[key];
-        if (known == nullptr)
+        gathered.push_back({ Vector3d(cx, cy, cz), key, &ssltCells[key], nullptr });
+    }
+    // Cells no thread has started are built first, and only then are cells other threads are building waited on (taking
+    // their jobs meanwhile), so threads needing the same cells build different ones side by side. Every cell comes out the
+    // same whoever builds it, and the cells are summed in their own order, so the image does not depend on which waits.
+    for (GatheredCell& entry : gathered)
+    {
+        if (*entry.known != nullptr)
+            continue;
+        bool build;
+        std::shared_ptr<SubsurfaceCell> cell = threadData->subsurfaceCache->Acquire(entry.key, build);
+        if (!build)
         {
-            bool build;
-            std::shared_ptr<SubsurfaceCell> cell = threadData->subsurfaceCache->Acquire(key, build);
-            if (build)
-            {
-                // a radiosity cell's jobs read state of the builder's own, so only the others are offered
-                const bool offer = !key.radiosity;
-                if (offer)
-                {
-                    std::vector<int> slots;
-                    for (const LightSource *light : cloud.lights)
-                    {
-                        auto own = std::find(threadData->lightSources.begin(), threadData->lightSources.end(), light);
-                        slots.push_back((own != threadData->lightSources.end()) ? int(own - threadData->lightSources.begin()) : -1);
-                    }
-                    auto shared = std::make_shared<const SubsurfaceCloud>(cloud);
-                    threadData->subsurfaceCache->Offer(cell.get(), [shared, slots, key, cell](Trace& helper)
-                    {
-                        return helper.HelpSubsurfaceCell(*shared, slots, key, *cell);
-                    });
-                }
-                struct Withdrawal final
-                {
-                    SubsurfaceCache *cache;
-                    const SubsurfaceCell *cell;
-                    ~Withdrawal() { if (cache != nullptr) cache->Withdraw(cell); }
-                } withdrawal = { offer ? threadData->subsurfaceCache.get() : nullptr, cell.get() };
-                BuildSubsurfaceCell(cloud, key, *cell);
-            }
-            else
-                WorkOnSubsurfaceCell(cloud, key, *cell, false);
-            known = cell.get();
+            entry.building = cell;
+            continue;
         }
+        // a radiosity cell's jobs read state of the builder's own, so only the others are offered
+        const bool offer = !entry.key.radiosity;
+        if (offer)
+        {
+            std::vector<int> slots;
+            for (const LightSource *light : cloud.lights)
+            {
+                auto own = std::find(threadData->lightSources.begin(), threadData->lightSources.end(), light);
+                slots.push_back((own != threadData->lightSources.end()) ? int(own - threadData->lightSources.begin()) : -1);
+            }
+            auto shared = std::make_shared<const SubsurfaceCloud>(cloud);
+            const SubsurfaceCellKey key = entry.key;
+            threadData->subsurfaceCache->Offer(cell.get(), [shared, slots, key, cell](Trace& helper)
+            {
+                return helper.HelpSubsurfaceCell(*shared, slots, key, *cell);
+            });
+        }
+        struct Withdrawal final
+        {
+            SubsurfaceCache *cache;
+            const SubsurfaceCell *cell;
+            ~Withdrawal() { if (cache != nullptr) cache->Withdraw(cell); }
+        } withdrawal = { offer ? threadData->subsurfaceCache.get() : nullptr, cell.get() };
+        BuildSubsurfaceCell(cloud, entry.key, *cell);
+        *entry.known = cell.get();
+    }
+    for (GatheredCell& entry : gathered)
+        if (entry.building)
+        {
+            WorkOnSubsurfaceCell(cloud, entry.key, *entry.building, false);
+            *entry.known = entry.building.get();
+        }
+    for (const GatheredCell& entry : gathered)
+    {
+        const SubsurfaceCell *known = *entry.known;
         // A cell is unusable only when its build threw, which stops the render.
         if (!known->usable)
         {
@@ -10370,7 +10394,7 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
         if (!known->nodes.empty())
         {
             cloud.cells.push_back(known);
-            cloud.coords.push_back(Vector3d(cx, cy, cz));
+            cloud.coords.push_back(entry.coords);
         }
     }
     return true;

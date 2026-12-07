@@ -496,7 +496,7 @@ void TraceTask::SimpleSamplingM0()
     vector<RGBTColour> pixels;
     unsigned int serial;
 
-    while(GetViewData()->GetNextRectangle(rect, serial) == true)
+    while(NextRectangle(rect, serial))
     {
         BlockTimer blockTimer;
         radiosity.BeforeTile(highReproducibility? serial : 0, RadiosityFunction::FINAL_TRACE);
@@ -553,7 +553,7 @@ void TraceTask::SimpleSamplingM0P()
     vector<RGBTColour> pixelcolors;
     unsigned int serial;
 
-    while(GetViewData()->GetNextRectangle(rect, serial) == true)
+    while(NextRectangle(rect, serial))
     {
         BlockTimer blockTimer;
         radiosity.BeforeTile(highReproducibility? serial : 0, RadiosityFunction::FINAL_TRACE);
@@ -619,7 +619,7 @@ void TraceTask::NonAdaptiveSupersamplingM1()
 
     jitterScale = jitterScale / DBL(aaDepth);
 
-    while(GetViewData()->GetNextRectangle(rect, serial) == true)
+    while(NextRectangle(rect, serial))
     {
         BlockTimer blockTimer;
         radiosity.BeforeTile(highReproducibility? serial : 0, RadiosityFunction::FINAL_TRACE);
@@ -706,7 +706,7 @@ void TraceTask::AdaptiveSupersamplingM2()
 
     jitterScale = jitterScale / DBL((1 << aaDepth) + 1);
 
-    while(GetViewData()->GetNextRectangle(rect, serial) == true)
+    while(NextRectangle(rect, serial))
     {
         BlockTimer blockTimer;
         radiosity.BeforeTile(highReproducibility? serial : 0, RadiosityFunction::FINAL_TRACE);
@@ -780,7 +780,7 @@ void TraceTask::StochasticSupersamplingM3()
     else
         confidenceFactor.push_back(0.0);
 
-    while(GetViewData()->GetNextRectangle(rect, serial) == true)
+    while(NextRectangle(rect, serial))
     {
         BlockTimer blockTimer;
         radiosity.BeforeTile(highReproducibility? serial : 0, RadiosityFunction::FINAL_TRACE);
@@ -946,6 +946,20 @@ struct TraceTask::PassBlock final : ViewData::SharedBlock
     std::atomic<POV_LONG> micros{0};
 };
 
+// Before a new block a worker takes jobs of the subsurface cells other workers are building (lighting their points):
+// every pixel that needs one of those cells waits for it, while a block not yet started holds nothing up.
+void TraceTask::HelpCloudCellsFirst()
+{
+    while(trace.HelpSubsurfaceCells(std::chrono::milliseconds(0)))
+        Cooperate();
+}
+
+bool TraceTask::NextRectangle(POVRect& rect, unsigned int& serial)
+{
+    HelpCloudCellsFirst();
+    return GetViewData()->GetNextRectangle(rect, serial);
+}
+
 void TraceTask::RunPass(PassStep open, PassItem item, PassStep close)
 {
     std::atomic<int>& working = GetViewData()->passWorking;
@@ -953,6 +967,7 @@ void TraceTask::RunPass(PassStep open, PassItem item, PassStep close)
     working++;
     while(true)
     {
+        HelpCloudCellsFirst();
         std::shared_ptr<PassBlock> block;
         POVRect rect;
         unsigned int serial;
@@ -1120,7 +1135,7 @@ void TraceTask::ProgressiveRefineM1()
 
     jitterScale = jitterScale / DBL(aaDepth);
 
-    while(GetViewData()->GetNextRectangle(rect, serial) == true)
+    while(NextRectangle(rect, serial))
     {
         BlockTimer blockTimer;
         radiosity.BeforeTile(highReproducibility? serial : 0, RadiosityFunction::FINAL_TRACE);
@@ -1170,7 +1185,7 @@ void TraceTask::ProgressiveRefineM2()
 
     jitterScale = jitterScale / DBL((1 << aaDepth) + 1);
 
-    while(GetViewData()->GetNextRectangle(rect, serial) == true)
+    while(NextRectangle(rect, serial))
     {
         BlockTimer blockTimer;
         radiosity.BeforeTile(highReproducibility? serial : 0, RadiosityFunction::FINAL_TRACE);
