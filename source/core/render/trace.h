@@ -1517,6 +1517,7 @@ class Trace
         /// The places of a map read's records (read is its surface_map::Map::Points), shared by the cells cut from it.
         std::shared_ptr<const std::vector<std::uint32_t>> MapReadPlaces(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, const void *read);
         std::shared_ptr<const SubsurfaceReadTree> SubsurfaceReachTree(const SubsurfaceCloud& cloud, const std::int64_t reach[3]);
+        std::shared_ptr<const SubsurfaceReadTree> BuildSubsurfaceReachTree(const SubsurfaceCloud& cloud, const std::int64_t reach[3]);
         bool LookupReachVisibility(const SubsurfaceCloud& cloud, const Vector3d& q, const Vector3d& normal, SubsurfaceVisibility& visibility);
         const SubsurfaceCell *FindSubsurfaceCell(const SubsurfaceCloud& cloud, const Vector3d& q, bool nearestAny = false);
         bool LookupSubsurfaceVisibility(const SubsurfaceCloud& cloud, const Vector3d& q, const Vector3d& normal, SubsurfaceVisibility& visibility);

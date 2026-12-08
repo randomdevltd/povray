@@ -10596,11 +10596,18 @@ std::shared_ptr<const SubsurfaceReadTree> Trace::SubsurfaceReachTree(const Subsu
 {
     SubsurfaceCellKey treeKey = SubsurfaceCloudCellKey(cloud, reach[X], reach[Y], reach[Z]);
     treeKey.sizeLevel += cloud.litLevel - cloud.reachLevel;
-    std::shared_ptr<const SubsurfaceReadTree>& known = ssltReachTrees[treeKey];
-    if (!known)
-        known = threadData->subsurfaceCache->ReadTree(treeKey);
-    if (known)
-        return known;
+    {
+        auto known = ssltReachTrees.find(treeKey);
+        if (known != ssltReachTrees.end())
+            return known->second;
+    }
+    std::shared_ptr<const SubsurfaceReadTree> kept = threadData->subsurfaceCache->ReadTree(treeKey, [&]() { return BuildSubsurfaceReachTree(cloud, reach); });
+    ssltReachTrees[treeKey] = kept;
+    return kept;
+}
+
+std::shared_ptr<const SubsurfaceReadTree> Trace::BuildSubsurfaceReachTree(const SubsurfaceCloud& cloud, const std::int64_t reach[3])
+{
     auto tree = std::make_shared<SubsurfaceReadTree>();
     // the cube's read: at the reach's level, or the frame's own where the reach is wider, which its cube 0 holds
     surface_map::Coords cube = { reach[X], reach[Y], reach[Z] };
@@ -10614,7 +10621,8 @@ std::shared_ptr<const SubsurfaceReadTree> Trace::SubsurfaceReachTree(const Subsu
         holds = holds && (cube[a] >= 0) && ((cloud.readLevel >= 62) || ((cube[a] >> cloud.readLevel) == 0));
     if (holds)
     {
-        const int shift = cloud.litLevel - cloud.readLevel;
+        // a reach wider than the frame by more than the cut leaves cells as wide as the frame or wider: the frame's cell 0
+        const int shift = max(cloud.litLevel - cloud.readLevel, 0);
         const std::int64_t across = std::int64_t(1) << shift;
         std::vector<SubsurfaceGatheredCell> cells;
         for (std::int64_t sx = 0; sx < across; sx++)
@@ -10626,24 +10634,37 @@ std::shared_ptr<const SubsurfaceReadTree> Trace::SubsurfaceReachTree(const Subsu
                 }
         ReadySubsurfaceCells(cloud, cells);
         // each point's cell and its index there, in the order of the read, which is the order of the points' places
-        const surface_map::Map::Points read = (*cloud.map)->Read(cloud.readLevel, cube, cloud.depthLevel, threadData);
-        std::shared_ptr<const std::vector<std::uint32_t>> places = MapReadPlaces(cloud, cells.front().key, &read);
         std::vector<std::pair<std::uint32_t, std::uint32_t>> where;
         std::vector<std::uint32_t> counts(cells.size(), 0);
-        size_t ordinal = 0;
-        for (const surface_map::Map::Part& part : read.parts)
-            for (const surface_map::Map::Chunk *chunk : part.chunks)
-                for (const surface_map::Record& record : chunk->records)
-                {
-                    const std::uint32_t place = (ordinal < places->size()) ? (*places)[ordinal] : kSubsurfaceSheetPlace;
-                    ordinal++;
-                    if ((place == kSubsurfaceSheetPlace) || (place == kSubsurfaceInsidePlace))
-                        continue;
-                    std::int64_t at[3];
-                    CloudSplitCell(cloud.origin, cloud.size, shift, cube, surface_map::Map::Position(part, record), at);
-                    const size_t s = size_t(((at[X] - cube[X] * across) * across + (at[Y] - cube[Y] * across)) * across + (at[Z] - cube[Z] * across));
-                    where.emplace_back(std::uint32_t(s), counts[s]++);
-                }
+        bool agree = true;
+        if (shift == 0)
+        {
+            // the cube is one cell, whose points are in the read's order
+            const SubsurfaceCell *cell = *cells.front().known;
+            counts[0] = std::uint32_t(cell->empty ? 0 : cell->points.size());
+            for (std::uint32_t k = 0; k < counts[0]; k++)
+                where.emplace_back(0, k);
+        }
+        else
+        {
+            const surface_map::Map::Points read = (*cloud.map)->Read(cloud.readLevel, cube, cloud.depthLevel, threadData);
+            std::shared_ptr<const std::vector<std::uint32_t>> places = MapReadPlaces(cloud, cells.front().key, &read);
+            size_t ordinal = 0;
+            for (const surface_map::Map::Part& part : read.parts)
+                for (const surface_map::Map::Chunk *chunk : part.chunks)
+                    for (const surface_map::Record& record : chunk->records)
+                    {
+                        const std::uint32_t place = (ordinal < places->size()) ? (*places)[ordinal] : kSubsurfaceSheetPlace;
+                        ordinal++;
+                        if ((place == kSubsurfaceSheetPlace) || (place == kSubsurfaceInsidePlace))
+                            continue;
+                        std::int64_t at[3];
+                        CloudSplitCell(cloud.origin, cloud.size, shift, cube, surface_map::Map::Position(part, record), at);
+                        const size_t s = size_t(((at[X] - cube[X] * across) * across + (at[Y] - cube[Y] * across)) * across + (at[Z] - cube[Z] * across));
+                        where.emplace_back(std::uint32_t(s), counts[s]++);
+                    }
+            agree = (ordinal == places->size());
+        }
         // the cells' points, pinned while they are copied
         CacheBudget *budget = threadData->subsurfaceCache->Budget();
         struct Pins final
@@ -10653,7 +10674,9 @@ std::shared_ptr<const SubsurfaceReadTree> Trace::SubsurfaceReachTree(const Subsu
         } pins;
         std::vector<std::vector<int>> slot(cells.size());
         const SubsurfaceCell *any = nullptr;
-        bool agree = (ordinal == places->size());
+        // room for every pin first, so that none is taken that a failed allocation would leave held
+        pins.held.reserve(cells.size());
+        size_t pinnedBytes = 0;
         for (size_t c = 0; c < cells.size(); c++)
         {
             SubsurfaceCell *cell = const_cast<SubsurfaceCell*>(*cells[c].known);
@@ -10666,6 +10689,8 @@ std::shared_ptr<const SubsurfaceReadTree> Trace::SubsurfaceReachTree(const Subsu
             {
                 budget->Pin(*cell);
                 pins.held.push_back(cell);
+                pinnedBytes += cell->PinnedBytes();
+                budget->NotePins(ssltPins.size() + pins.held.size(), ssltPinnedBytes + pinnedBytes);
             }
             agree = agree && (cell->points.size() == counts[c]) && (cell->lights == int(cloud.lights.size()));
             slot[c].assign(cell->points.size(), -1);
@@ -10713,8 +10738,7 @@ std::shared_ptr<const SubsurfaceReadTree> Trace::SubsurfaceReachTree(const Subsu
             }
         }
     }
-    // the thread's entry is found again rather than held: building the cells may have added entries
-    return ssltReachTrees[treeKey] = threadData->subsurfaceCache->KeepReadTree(treeKey, tree);
+    return tree;
 }
 
 // On the map where the lit cells are finer than the reach: the lookup below, among the points of the reach-wide cube holding
@@ -10800,7 +10824,7 @@ bool Trace::LookupReachVisibility(const SubsurfaceCloud& cloud, const Vector3d& 
 bool Trace::LookupSubsurfaceVisibility(const SubsurfaceCloud& cloud, const Vector3d& q, const Vector3d& normal, SubsurfaceVisibility& visibility)
 {
     // cells cut from a reach-wide cube read the hierarchy the cube had as one cell, so the same points vote as before it was cut
-    if (cloud.map && (cloud.litLevel > cloud.readLevel))
+    if (cloud.map && (cloud.litLevel > cloud.reachLevel))
         return LookupReachVisibility(cloud, q, normal, visibility);
     const SubsurfaceCell *cell = FindSubsurfaceCell(cloud, q);
     if (cell == nullptr)

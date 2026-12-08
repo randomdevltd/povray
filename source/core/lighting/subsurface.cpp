@@ -634,7 +634,37 @@ std::uint64_t SubsurfaceStore::PhotonShot(bool fresh)
 {
     // a fresh shooting leaves the photon cells of the last one unreadable; the view sets it before it renders
     if (fresh)
+    {
         Drop([](const SubsurfaceCellKey& key, const SubsurfaceCell&) { return key.photonShot != 0; });
+        // and the hierarchies of their reach-wide cubes, whose bytes are refunded
+        std::vector<std::shared_ptr<ReadTreeEntry>> dropped;
+        {
+            std::lock_guard<std::mutex> lock(readTreesMutex);
+            for (auto slot = readTrees.begin(); slot != readTrees.end(); )
+                if (slot->first.photonShot != 0)
+                {
+                    dropped.push_back(slot->second);
+                    slot = readTrees.erase(slot);
+                }
+                else
+                    ++slot;
+        }
+        std::int64_t refunded = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            for (const std::shared_ptr<ReadTreeEntry>& entry : dropped)
+            {
+                auto known = mapBytes.find(entry->tree.get());
+                if ((entry->tree == nullptr) || (known == mapBytes.end()))
+                    continue;
+                charged -= std::min(charged, known->second);
+                refunded += std::int64_t(known->second);
+                mapBytes.erase(known);
+            }
+        }
+        if ((budget != nullptr) && (refunded > 0))
+            budget->Charge(*mapAccount, -refunded);
+    }
     std::lock_guard<std::mutex> lock(mutex);
     if (fresh || (photonShots == 0))
         ++photonShots;
@@ -960,26 +990,22 @@ std::shared_ptr<const std::vector<std::uint32_t>> SubsurfaceStore::ReadPlaces(co
     return entry->places;
 }
 
-std::shared_ptr<const SubsurfaceReadTree> SubsurfaceStore::ReadTree(const SubsurfaceCellKey& reach) const
+std::shared_ptr<const SubsurfaceReadTree> SubsurfaceStore::ReadTree(const SubsurfaceCellKey& reach,
+                                                                    const std::function<std::shared_ptr<const SubsurfaceReadTree>()>& build)
 {
-    std::lock_guard<std::mutex> lock(readTreesMutex);
-    auto found = readTrees.find(reach);
-    return (found != readTrees.end()) ? found->second : nullptr;
-}
-
-std::shared_ptr<const SubsurfaceReadTree> SubsurfaceStore::KeepReadTree(const SubsurfaceCellKey& reach, std::shared_ptr<const SubsurfaceReadTree> tree)
-{
-    std::shared_ptr<const SubsurfaceReadTree> kept;
+    std::shared_ptr<ReadTreeEntry> entry;
     {
         std::lock_guard<std::mutex> lock(readTreesMutex);
-        std::shared_ptr<const SubsurfaceReadTree>& slot = readTrees[reach];
+        std::shared_ptr<ReadTreeEntry>& slot = readTrees[reach];
         if (!slot)
-            slot = std::move(tree);
-        kept = slot;
+            slot = std::make_shared<ReadTreeEntry>();
+        entry = slot;
     }
-    // counted once by whichever caller gets here first; a cap it passes stops the render
-    ChargeMap(kept.get(), kept->Bytes());
-    return kept;
+    // one thread builds it while the others wait: its builder only waits on cells, whose builders never wait here
+    std::call_once(entry->once, [&]() { entry->tree = build(); });
+    // counted once the tree is kept; every caller checks, the first counting it, and a cap it passes stops the render
+    ChargeMap(entry->tree.get(), entry->tree->Bytes());
+    return entry->tree;
 }
 
 void SubsurfaceStore::CheckCap() const
