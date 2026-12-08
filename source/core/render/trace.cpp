@@ -9513,8 +9513,7 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
         Vector2d areaShift(CloudRandom(state), CloudRandom(state));
         const std::vector<char>& uses = cloud.parts->sets[min(size_t(point.id / 2), cloud.parts->sets.size() - 1)];
         bool collects = (point.id % 2 != 0);
-        if (!cell.mapRefs.empty())
-            threadData->litObjectIgnoresPhotons = !collects;
+        threadData->litObjectIgnoresPhotons = !collects;
         // the layer whose flesh the light entering here looks up is the point's own part's, whichever part is shaded
         const TEXTURE *layer = cell.layers.empty() ? nullptr : static_cast<const TEXTURE*>(cell.layers[k]);
         std::vector<Vector3d>& taps = ssltScratchTaps;
@@ -10396,6 +10395,12 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
             const double lower = box.lowerLeft[a] - cloud.origin[a], upper = box.lowerLeft[a] + box.size[a] - cloud.origin[a];
             lo[a] = max(lo[a], CloudCellIndex(lower - 4.0 * std::numeric_limits<float>::epsilon() * (fabs(lower) + cloud.size), cloud.size));
             hi[a] = min(hi[a], CloudCellIndex(upper + 4.0 * std::numeric_limits<float>::epsilon() * (fabs(upper) + cloud.size), cloud.size));
+        }
+        if (cloud.map && (cloud.litLevel >= 0))
+        {
+            // the map's points lie in its frame, 2^level cells along an axis; one cell either side takes a point on a face
+            lo[a] = max(lo[a], -1.0);
+            hi[a] = min(hi[a], ldexp(1.0, cloud.litLevel));
         }
         if (!(fabs(lo[a]) < 9e15) || !(fabs(hi[a]) < 9e15))
             return false;
