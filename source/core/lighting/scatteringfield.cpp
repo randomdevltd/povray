@@ -53,6 +53,7 @@
 #include "core/lighting/scatteringmedium.h"
 #include "core/lighting/scatteringsolve.h"
 #include "core/lighting/subsurface.h"
+#include "core/lighting/subsurfaceinternalboundary.h"
 #include "core/material/media.h"
 #include "core/material/pattern.h"
 #include "core/material/pigment.h"
@@ -159,6 +160,10 @@ struct Candidate final
     double lo[3], hi[3];
     std::uint16_t material;
     Role role;
+    /// a member's method 2 body, and the widest air gap that body's light crosses as material (subsurface { bridge_gaps },
+    /// scene units; 0 for none)
+    const void* body = nullptr;
+    double bridge = 0.0;
 };
 
 /// The candidates by uniform bins over the domain's box, each listing every candidate whose box meets it.
@@ -294,6 +299,7 @@ struct Tracer final
     std::vector<Intersection> intersections;
     std::vector<Run> runs;
     std::vector<std::uint32_t> activeMembers, activeOccluders;
+    Vector3d direction; ///< the line's, for its faces' slant
 
     Tracer(const std::vector<Candidate>& c, const Bins& b, TraceThreadData* t) :
         candidates(&c), bins(&b), td(t), stamp(c.size(), 0), inside(c.size(), 0) {}
@@ -361,6 +367,7 @@ struct Tracer final
         runs.clear();
         const Vector3d q = p + d * w0;
         const double length = w1 - w0;
+        direction = d;
         // the bins along the segment, in order (Amanatides and Woo)
         const Bins& g = *bins;
         int cell[3], stepDir[3];
@@ -455,6 +462,67 @@ struct Tracer final
                 continue;
             }
             runs[kept++] = run;
+        }
+        runs.resize(kept);
+        if (bridging)
+            Bridge();
+    }
+
+    /// Whether any candidate's body bridges gaps; set once the candidates are known.
+    bool bridging = false;
+
+    /// |cosine| between the face of a hit in the list and the line, 1 where the face gives no normal.
+    double Cosine(std::size_t h, const Vector3d& d)
+    {
+        Intersection& at = intersections[hits[h].at];
+        Vector3d normal;
+        at.Object->Normal(normal, &at, td);
+        const double length = normal.length();
+        return (length > 0.0) ? std::fabs(dot(normal, d)) / length : 1.0;
+    }
+
+    /// Air between two members of one body that the body's subsurface { bridge_gaps } crosses as its material is member
+    /// material to the field too, by method 2's own rule (SubsurfaceBridgesRun, the run measured square to the steeper of
+    /// its two faces): method 2 already carries the body's light across such a gap, so the field must neither take light
+    /// entering there as a source, nor carry light crossing a member on across it, nor measure its walls as the medium's
+    /// interfaces. Light carried across it twice made a bridged body brighter than the same body without gaps.
+    void Bridge()
+    {
+        if (runs.size() < 3)
+            return;
+        bool joined = false;
+        for (std::size_t r = 1; r + 1 < runs.size(); r++)
+        {
+            Run& run = runs[r];
+            if ((run.state != State::Air) || run.openA || run.openB || (runs[r - 1].state != State::Member) ||
+                (runs[r + 1].state != State::Member) || (run.face < 0) || (runs[r + 1].face < 0))
+                continue;
+            const Candidate& left = (*candidates)[hits[run.face].item];
+            const Candidate& right = (*candidates)[hits[runs[r + 1].face].item];
+            if ((left.role != Role::Member) || (right.role != Role::Member) || (left.body == nullptr) || (left.body != right.body) ||
+                !(left.bridge > 0.0))
+                continue;
+            const double length = run.b - run.a;
+            if (!(length <= SubsurfaceBridgeReach(0.0, left.bridge)))
+                continue;
+            if (!SubsurfaceBridgesRun(length, std::max(Cosine(run.face, direction), Cosine(runs[r + 1].face, direction)), left.bridge))
+                continue;
+            run.state = State::Member;
+            run.material = runs[r - 1].material;
+            joined = true;
+        }
+        if (!joined)
+            return;
+        std::size_t kept = 0;
+        for (std::size_t r = 0; r < runs.size(); r++)
+        {
+            if ((kept > 0) && (runs[kept - 1].state == runs[r].state))
+            {
+                runs[kept - 1].b = runs[r].b;
+                runs[kept - 1].openB = runs[r].openB;
+                continue;
+            }
+            runs[kept++] = runs[r];
         }
         runs.resize(kept);
     }
@@ -686,6 +754,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
 
     // candidates: the main view's objects whose box centre lies inside the domain
     std::vector<Candidate> candidates;
+    bool bridging = false;
     std::vector<Material> materials;
     std::map<std::tuple<int, long, long, long, long, long, long, long>, std::uint16_t> materialIndex;
     bool warnedColour = false;
@@ -834,6 +903,14 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         }
         candidate.material = found->second;
         candidate.role = kept.role;
+        if (candidate.role == Role::Member)
+        {
+            // a member of a split union names its body; a lone object is its own
+            ObjectPtr body = (object->subsurfaceBody != nullptr) ? object->subsurfaceBody : object;
+            candidate.body = body;
+            candidate.bridge = Shading(0).ScatteringFieldBridge(body);
+            bridging = bridging || (candidate.bridge > 0.0);
+        }
         candidates.push_back(candidate);
         (candidate.role == Role::Member ? grid->members : grid->occluders)++;
     }
@@ -973,7 +1050,10 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     For(std::size_t(ny) * nz, [&](std::size_t row, std::size_t worker)
     {
         if (!tracers[worker])
+        {
             tracers[worker].reset(new Tracer(candidates, bins, Thread(worker)));
+            tracers[worker]->bridging = bridging;
+        }
         Tracer& tracer = *tracers[worker];
         TraceThreadData* const thread = Thread(worker);
         const int j = int(row % ny), k = int(row / ny);

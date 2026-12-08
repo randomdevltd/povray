@@ -241,6 +241,8 @@ class Trace
         /// of each area light or emitter), from the lights `placed` (a prepared set's top-level object) receives there.
         MathColour ScatteringFieldEntry(const Intersection& hit, const Vector3d& outward, ConstObjectPtr placed, const FINISH* finish,
                                         PreparedSetId set, std::uint64_t key);
+        /// The widest air gap a method 2 body's light crosses as its material (subsurface { bridge_gaps }), in scene units; 0 for none.
+        double ScatteringFieldBridge(ConstObjectPtr body) { return SubsurfaceBridge(body); }
 
         /// Make rays with differentials filter textures over this multiple of the pixel footprint; zero turns it off.
         void SetTextureFilterScale(DBL scale) { textureFilterScale = scale; }

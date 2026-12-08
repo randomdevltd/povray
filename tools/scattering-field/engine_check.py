@@ -9,7 +9,7 @@ runs the renderer with Scattering_Field_Dump=<dir> so it writes its voxel grid t
   voxels' own pooled measurements, with the wall walked at their exact thickness;
 - (stage 4) the solved field: given a source file, the engine's fluence against field_solve.Field on the engine's grid.
 
-Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear|snow] [solve|couple|slab]
+Usage: engine_check.py <povray command> <work dir> [flesh: white|translucent|clear|snow] [solve|couple|slab|gappair]
 The povray command may be several words (a container run, or the render queue's `rq run --purpose "..." --rw <work dir>
 --build <name> --`); the scene and dump live in the work dir, which the command must see under the same path. Prints a JSON report and exits 1 when a comparison is out of tolerance.
 """
@@ -572,6 +572,99 @@ def slab_check(povray, work, pigment, translucency):
     sys.exit(0 if ok else 1)
 
 
+GAP_PAIR = (12.0, 160.0, 2.0, 0.2, 0.25)  # each slab's thickness, width, the field's voxel, the joint and the bridge, mm
+
+
+def gap_pair_check(povray, work, pigment, translucency):
+    """Two slabs a joint apart in one method 2 body, lit from behind at normal incidence, with and without the body's
+    subsurface { bridge_gaps } and a field over both, against one solid slab as thick as the two and the joint.
+
+    bridge_gaps makes the joint the body's material for its subsurface light, so method 2 alone carries light from the lit
+    slab into the far one, as through the solid slab. A field over the bridged pair must then treat the joint as member
+    material too: the light reaching the far slab is method 2's, and the field, which carries only what crosses closed air,
+    has nothing to carry. Counting the joint as air in the field while method 2 bridges it carries the same light twice: the
+    far face gives off method 2's share plus the field's, and the faces together more than the solid slab. Unbridged, the
+    joint is air to both: the field alone carries the light across it."""
+    w, width, voxel, gap, bridge = GAP_PAIR
+    pov = os.path.join(work, "gap-pair.pov")
+    lines = ["#version 3.8;",
+             "#ifndef (Field) #declare Field = 1; #end",
+             "#ifndef (View) #declare View = 0; #end",
+             "#ifndef (Bridge) #declare Bridge = 0; #end",
+             "#ifndef (Solid) #declare Solid = 0; #end",
+             "global_settings { assumed_gamma 1 mm_per_unit 1 subsurface { method 2 } }",
+             "background { rgb 0 }",
+             # View 0 looks at the far slab's far (shaded) face, 1 at the lit one; both square on over the middle
+             "camera { orthographic location <0, 0, (View = 0 ? -100 : 100)> look_at <0, 0, 0> right x * 40 up y * 40 }",
+             "light_source { <0, 0, 1000> rgb 1 parallel point_at <0, 0, 0> }",
+             "#declare Flesh = material { texture { pigment { rgb %g } finish { diffuse 1 ambient 0 emission 0 "
+             "subsurface { translucency %g } } } interior { ior 1.5 } }" % (pigment, translucency),
+             # the lit slab from z = 0 to w, the far one from -gap - w to -gap; Solid fills the joint
+             "union {",
+             "  box { <%g, %g, 0>, <%g, %g, %g> }" % (-width / 2, -width / 2, width / 2, width / 2, w),
+             "  box { <%g, %g, %g>, <%g, %g, (Solid ? 0 : %g)> }" % (-width / 2, -width / 2, -gap - w, width / 2, width / 2, -gap),
+             "  material { Flesh }",
+             "  #if (Bridge > 0) subsurface { bridge_gaps Bridge } #end",
+             "}",
+             "#if (Field)",
+             "scattering_field { \"pair\" domain { box { <%g, %g, %g>, <%g, %g, %g> } } resolution %g samples %d }" % (
+                 -width / 2 - 0.5, -width / 2 - 0.5, -gap - w - 0.5, width / 2 + 0.5, width / 2 + 0.5, w + 0.5, voxel, SAMPLES),
+             "#end"]
+    with open(pov, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    from PIL import Image
+    faces, ledgers = {}, {}
+    cases = {"gapped": (0, 0, 0), "gapped+field": (1, 0, 0), "bridged": (0, 1, 0), "bridged+field": (1, 1, 0),
+             "solid": (0, 0, 1), "solid+field": (1, 0, 1)}
+    for case, (field, bridged, solid) in cases.items():
+        for view in (0, 1):
+            name = "pair-%s-v%d" % (case.replace("+", "-"), view)
+            for old in ("field-0.json", "field-0.bin", "field-0.ledger.json", "field-0.src", "field-0.phi", "field-0.q",
+                        "field-0.probe", "field-0.exit", "field-0.walls"):
+                if os.path.exists(os.path.join(work, old)):
+                    os.remove(os.path.join(work, old))
+            log = subprocess.run(povray + ["+I" + pov, "+O" + name + ".png", "+W48", "+H48", "+PR", "-A", "-D", "-P", "+FN16",
+                                           "Grayscale_Output=on", "File_Gamma=1.0", "Declare=Field=%d" % field,
+                                           "Declare=View=%d" % view, "Declare=Bridge=%g" % (bridge if bridged else 0),
+                                           "Declare=Solid=%d" % solid, "Scattering_Field_Dump=" + work],
+                                 capture_output=True, text=True, cwd=work)
+            with open(os.path.join(work, name + ".log"), "w") as f:
+                f.write(log.stdout + log.stderr)
+            if log.returncode != 0:
+                print(log.stdout[-3000:] + log.stderr[-3000:])
+                sys.exit(2)
+            image = np.asarray(Image.open(os.path.join(work, name + ".png")).convert("I")).astype(float) / 65535.0
+            faces[(case, view)] = float(image.mean())
+            if field and view == 0:
+                path = os.path.join(work, "field-0.ledger.json")
+                ledgers[case] = json.load(open(path))[0] if os.path.exists(path) else dict.fromkeys(
+                    ("entering", "carried", "source", "absorbed", "leaked", "occluded", "imbalance"), 0.0)
+    report = {"flesh": [pigment, translucency], "slab_mm": w, "joint_mm": gap, "bridge_mm": bridge, "voxel_mm": voxel}
+    for case in cases:
+        far, lit = faces[(case, 0)], faces[(case, 1)]
+        report[case] = {"far": far, "lit": lit, "given_off": far + lit}
+        if case in ledgers:
+            report[case]["ledger"] = {k: ledgers[case][k] for k in ("entering", "carried", "source", "absorbed", "leaked",
+                                                                     "occluded", "imbalance")}
+    g = lambda case: report[case]["given_off"]
+    far = lambda case: report[case]["far"]
+    ok = all(abs(l["imbalance"]) < 1e-7 for l in ledgers.values())
+    # the joint is air to both: the field carries light across it to the far slab
+    ok &= ledgers["gapped+field"]["carried"] > 0.0
+    ok &= far("gapped+field") > 2.0 * far("gapped")
+    # bridged: method 2 carries the light across the joint as through the solid slab, and the field adds nothing
+    ok &= compare("bridged far face against the solid slab's", far("bridged"), far("solid"), 0.15, report)
+    ok &= compare("field adds nothing to the bridged pair's far face", far("bridged+field"), far("bridged"), 0.01, report)
+    ok &= compare("field adds nothing to the bridged pair's faces", g("bridged+field"), g("bridged"), 0.01, report)
+    ok &= ledgers["bridged+field"]["carried"] == 0.0
+    # energy: no arrangement gives off more than the solid slab does by more than the lit face's noise
+    for case in ("gapped+field", "bridged", "bridged+field"):
+        ok &= g(case) <= 1.03 * g("solid")
+    report["ok"] = bool(ok)
+    print(json.dumps(report, indent=1))
+    sys.exit(0 if ok else 1)
+
+
 def main():
     povray = shlex.split(sys.argv[1])
     work = os.path.abspath(sys.argv[2])
@@ -584,6 +677,8 @@ def main():
         couple_check(povray, work, pigment, translucency)
     if len(sys.argv) > 4 and sys.argv[4] == "slab":
         slab_check(povray, work, pigment, translucency)
+    if len(sys.argv) > 4 and sys.argv[4] == "gappair":
+        gap_pair_check(povray, work, pigment, translucency)
     pov = os.path.join(work, "pile.pov")
     geometry = scene(pov, pigment, translucency)
     run(povray, work, pov)
