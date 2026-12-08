@@ -136,6 +136,17 @@ gave off 0.231 and the faces 0.893). The second slab's far face gives off 0.229 
 The field carries 0.376 of the light entering the first slab against T / (1 - R_F) = 0.461 at the field's mean wall:
 each voxel reads its own wall thickness, thicker at the lit face than the slab's mean.
 
+Bridged gaps: a method 2 body with `subsurface { bridge_gaps W }` already carries its light across its own air gaps up to
+W as if they were material (the bricks of a wall 0.2 mm apart glow as one block). The field takes such a gap as member
+material too, by the same rule (the run along the line, square to the steeper of its two faces, at most W; never more than
+16 W along the line): its walls are no interfaces of the averaged medium, no light entering them is a source, and light
+crossing a member is followed on across them to the first face across air the bridge does not cross. Counting the gap as
+air carried the same light twice. `gappair` mode of `engine_check.py` checks this on two 12 mm snow slabs 0.2 mm apart in
+one body lit from behind (bridge 0.25 mm, 2 mm voxels): bridged, the far face gives off 0.328 with and without the field
+(one solid slab 24.2 mm thick: 0.349) and the field carries nothing; before the field honoured the bridge it gave off
+0.474 with the field, and the faces together 1.327 against the solid slab's 1.056. Unbridged, the field carries the light
+across the joint (far face 0.165 against 0.019 without the field). The same holds for a merge body and `bridge_gaps on`.
+
 Closed occluders: medium that light cannot reach without crossing an occluder face (the hollow inside a shell core)
 is made opaque. Voxel centres are linked to their face neighbours unless the segment between them meets an occluder,
 and medium no chain of links joins to where crossing light is placed (counted only where the place lies on its voxel
