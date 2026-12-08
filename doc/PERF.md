@@ -1487,7 +1487,7 @@ its ratio through to the far face 2.6% low. It is left as it is.
 A method 2 body on the surface map is built and lit in cells, cubes of the map's frame, the first time a shading point
 needs them. A shading point reads every point within the reach, the distance at which every channel of its material's
 diffusion profile has fallen to single-float precision of its value at the exit point (`OpenSubsurfaceCloud` in
-`source/core/render/trace.cpp`); a point beyond it could not change the sum.
+`source/core/render/trace.cpp`): a numerical cutoff on the profile, beyond which a point's weight is lost in rounding.
 
 **What was wrong.** The lit cells were the map's cubes as wide as the reach. On a body of white material that diffuses far
 the reach is a large share of the body: the brick snowman's body (its own `domain_cells 131072`, a diffusion length of
@@ -1496,12 +1496,13 @@ to be built and lit. The threads that needed the cell took its lighting jobs, bu
 only helped once no block was left.
 
 **The rule.** The reach is still the distance a shading point reads; only the unit the cloud is built and lit in changes.
-Lit cells are the map's cubes two levels finer than the reach's (a quarter of it on a side), no wider than a quarter of the
-map's frame (so no cell holds a large share of a body, whatever its material), at least 16 point spacings across (2⁴, so
-that a cell's points, at least about 256 on a face crossing it, outweigh its own costs: its key, its pin, its hierarchy's
-root), and never wider than the reach (`kCloudLitCellSplit`, `kCloudLitCellLevels`). There is no setting: the cell size
+Lit cells aim at the map's cubes two levels finer than the reach's (a quarter of it on a side) and no wider than a
+quarter of the map's frame (so no cell holds a large share of a body, whatever its material); they are then made no
+finer than 16 point spacings across (2⁴, so that a cell's points, at least about 256 on a face crossing it, outweigh its
+own costs: its key, its pin, its hierarchy's root), and never wider than the reach, which two limits win over the
+first two (`kCloudLitCellSplit`, `kCloudLitCellLevels`): a coarse map may keep cells as wide as the reach or the frame. There is no setting: the cell size
 follows the reach and `domain_cells`, as the reach did. The gather reads the cells within the reach's sphere about the
-exit point (a window of up to 9 cells along an axis, culled to the sphere), so light from beyond a cell is read from its
+exit point (where the cells are finer than the reach, a window of up to 9 cells along an axis culled to the sphere), so light from beyond a cell is read from its
 neighbours, as it was from the reach-wide cube's neighbours.
 
 The points do not depend on the cells: each cell takes its points from the map's read of the reach-wide cube that holds it
@@ -1521,8 +1522,8 @@ Bodies whose points read the radiosity cache or carry a buried volume light keep
 radiosity sample takes its cell's mean, and a buried light's nearest point is sought over the cells about the exit point,
 both of which a smaller cell would change.
 
-**Scheduling.** A shading point that needs several cells first builds those no thread has started, then takes the jobs of
-the ones others are building, and only then waits. Between pixel blocks every render thread takes offered cell jobs
+**Scheduling.** A shading point that needs several cells first builds those no thread has started, then, cell by cell,
+takes the jobs of each one others are building and waits for it to finish. Between pixel blocks every render thread takes offered cell jobs
 (lighting eight points at a time) before it takes a new block, so the points of a body are lit by every thread rather
 than by the threads that happen to need them. Radiosity cells are still not offered: a helper's radiosity lookup depends on
 its own trace state (pretrace or final), so another thread could light them differently. Every cell comes out the same
