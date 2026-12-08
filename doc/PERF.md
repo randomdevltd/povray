@@ -1552,18 +1552,19 @@ thread):
 | cloud cells (orbit view; heart view) | 6; 4 | 52; 50 |
 | points | 228,602 | 228,602 |
 | emitter draws, shadow rays, near-field draws | 92,350,656, 2,761,728, 28,768 | the same |
-| instructions, whole job | 14.28 T | 12.64 T (−11.5%) |
-| cycles, whole job | 11.98 T | 9.00 T (−24.9%) |
+| instructions, whole job | 14.28 T | 12.69 T (−11.2%) |
+| cycles, whole job | 11.98 T | 9.34 T (−22.0%) |
 | orbit view (where the cells are built): CPU-s | 1585 | 598 |
 
 Wall time on this shared machine is not comparable between the two runs (other renders ran beside them): the orbit
 view traced in 257 s before and 180 s after with fewer threads free; an earlier build of the change (the same cells,
 the draws seeded apart) traced it in 105 s at 6.4 busy threads, against 517 s for the base in a run beside a build. The
 instructions fall because a shading point reads only the cells within its reach's sphere, where it read the 27
-reach-wide cubes about it. The cell statistics give 11.4 thread-seconds outside the cells' shared jobs (taking points,
+reach-wide cubes about it; the reach-wide hierarchies single scattering's shadow lookup reads add 0.05 T (12.64 T
+without them). The cell statistics give 11.4 thread-seconds outside the cells' shared jobs (taking points,
 sorting the reads, 52 hierarchies) and 5.5 waiting.
 
-The images: in the orbit view 4.5% of pixels differ, 70 by more than 3 levels of 255 (at most 13); in the heart
+The images: in the orbit view 4.4% of pixels differ, 45 by more than 3 levels of 255 (at most 11); in the heart
 close-up the mean difference is 0.48 levels and 3.4% of pixels differ by more than 3 (at most 27), lower right bricks a
 few levels darker. With the points and every draw the same, that is the `error_bound` grouping, which now stops at the
 cells' faces. At a five times tighter `error_bound` (0.02) the heart close-up's difference falls to a mean of 0.20
