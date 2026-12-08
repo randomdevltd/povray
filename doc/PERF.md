@@ -1560,6 +1560,13 @@ cells' faces. At a five times tighter `error_bound` (0.02) the heart close-up's 
 levels with 0.11% of pixels over 3 (at most 7), and the orbit view's to 0.026 levels; changing the bound alone from 0.1
 to 0.02 moves the orbit view by as much (0.026 levels) as the cells do.
 
+The stock scenes in `scenes/subsurface` at 320×240: `subsurface.pov` (method 1) and `material-matrix.pov` (its first
+column; 11 cells before, 12 after) come out identical. `skin-closeup.pov` (1 cell before, 4 after) differs in 59 pixels
+by more than 3 levels (at most 25) and `skin_normals.pov` (3 cells before, 12 after) in 188 (at most 43), on the lit
+rims where the ears turn from the light. Those rim pixels stay the same at a ten times tighter `error_bound` while the
+small differences elsewhere fall by two thirds, so they are single scattering's shadow lookup: a light draw near a
+cell's face consults that cell's points only. Each scene's render at 8 and at 3 threads is identical.
+
 ## Adaptive surface bounce nodes
 
 A passive surface `light { bounce }` stores, per order, the light arriving at nodes on its surface, not the light
