@@ -640,6 +640,8 @@ std::uint64_t SubsurfaceStore::PhotonShot(bool fresh)
         std::vector<std::shared_ptr<ReadTreeEntry>> dropped;
         {
             std::lock_guard<std::mutex> lock(readTreesMutex);
+            // room for them all before any is taken out, so that none leaves the store without its refund
+            dropped.reserve(readTrees.size());
             for (auto slot = readTrees.begin(); slot != readTrees.end(); )
                 if (slot->first.photonShot != 0)
                 {
@@ -661,6 +663,9 @@ std::uint64_t SubsurfaceStore::PhotonShot(bool fresh)
                 refunded += std::int64_t(known->second);
                 mapBytes.erase(known);
             }
+            // as after Drop, the next view stops only if what is left passes the cap
+            refused = (charged > cap) ? charged : 0;
+            refusedAt = 0.0;
         }
         if ((budget != nullptr) && (refunded > 0))
             budget->Charge(*mapAccount, -refunded);
@@ -722,21 +727,23 @@ void SubsurfaceStore::ChargeMap(const void *map, size_t bytes)
     {
         std::lock_guard<std::mutex> lock(mutex);
         size_t& known = mapBytes[map];
-        if (bytes <= known)
-            return;
-        charged += bytes - known;
-        grown = std::int64_t(bytes - known);
-        known = bytes;
-        peak = std::max(peak, charged + staged);
-        if ((charged > cap) && (refused == 0))
+        if (bytes > known)
         {
-            refused = charged;
-            refusedAt = progress;
+            charged += bytes - known;
+            grown = std::int64_t(bytes - known);
+            known = bytes;
+            peak = std::max(peak, charged + staged);
+            if ((charged > cap) && (refused == 0))
+            {
+                refused = charged;
+                refusedAt = progress;
+            }
         }
     }
     // surface maps are read anywhere along a gather, so they are pinned; counted outside the store's lock
-    if (budget != nullptr)
+    if ((budget != nullptr) && (grown > 0))
         budget->Charge(*mapAccount, grown);
+    // checked whether or not this call counted it, so that no caller goes on past a refusal another caller met
     CheckCap();
 }
 
@@ -996,10 +1003,15 @@ std::shared_ptr<const SubsurfaceReadTree> SubsurfaceStore::ReadTree(const Subsur
     std::shared_ptr<ReadTreeEntry> entry;
     {
         std::lock_guard<std::mutex> lock(readTreesMutex);
-        std::shared_ptr<ReadTreeEntry>& slot = readTrees[reach];
-        if (!slot)
-            slot = std::make_shared<ReadTreeEntry>();
-        entry = slot;
+        auto known = readTrees.find(reach);
+        if (known != readTrees.end())
+            entry = known->second;
+        else
+        {
+            // made before it is put in, so that a failed allocation leaves no empty entry
+            entry = std::make_shared<ReadTreeEntry>();
+            readTrees.emplace(reach, entry);
+        }
     }
     // one thread builds it while the others wait: its builder only waits on cells, whose builders never wait here
     std::call_once(entry->once, [&]() { entry->tree = build(); });
