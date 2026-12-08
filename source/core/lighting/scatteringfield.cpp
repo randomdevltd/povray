@@ -468,10 +468,17 @@ struct Tracer final
             Bridge();
     }
 
-    /// Whether any candidate's body bridges gaps, and the longest run along a line any bridge crosses; set once the
-    /// candidates are known.
+    /// Whether any candidate's body bridges gaps; set once the candidates are known.
     bool bridging = false;
-    double bridgeReach = 0.0;
+
+    /// The longest run the bridge of the member whose face is hit h crosses at any slant; 0 for no member or bridge.
+    double Reach(std::int32_t h) const
+    {
+        if (h < 0)
+            return 0.0;
+        const Candidate& c = (*candidates)[hits[h].item];
+        return (c.role == Role::Member) ? SubsurfaceBridgeReach(0.0, c.bridge) : 0.0;
+    }
 
     /// |cosine| between the face of a hit in the list and the line, 1 where the face gives no normal.
     double Cosine(std::size_t h, const Vector3d& d)
@@ -508,8 +515,9 @@ struct Tracer final
             const double length = run.b - run.a;
             if (!(length <= SubsurfaceBridgeReach(0.0, left.bridge)))
                 continue;
-            if (!(length <= left.bridge) && !SubsurfaceBridgesRun(length, Cosine(run.face, direction), left.bridge) &&
-                !SubsurfaceBridgesRun(length, Cosine(runs[r + 1].face, direction), left.bridge))
+            // method 2 measures the run square to the steeper face: both faces must pass
+            if (!(length <= left.bridge) && (!SubsurfaceBridgesRun(length, Cosine(run.face, direction), left.bridge) ||
+                                             !SubsurfaceBridgesRun(length, Cosine(runs[r + 1].face, direction), left.bridge)))
                 continue;
             run.state = State::Member;
             run.material = runs[r - 1].material;
@@ -759,7 +767,6 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     // candidates: the main view's objects whose box centre lies inside the domain
     std::vector<Candidate> candidates;
     bool bridging = false;
-    double bridgeReach = 0.0;
     std::vector<Material> materials;
     std::map<std::tuple<int, long, long, long, long, long, long, long>, std::uint16_t> materialIndex;
     bool warnedColour = false;
@@ -780,9 +787,12 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         ObjectPtr object, placed;
         const TEXTURE* texture;
         const Interior* interior;
+        ObjectPtr csg; ///< the CSG a hit on it names (Intersection::Csg): the outermost merge above it, if any
     };
     std::vector<Leaf> leaves;
     ObjectPtr placed = nullptr;
+    // a merge names itself in its hits, over any merge inside it; a plain union passes its children's hits on unnamed
+    ObjectPtr owner = nullptr;
     const std::function<void(ObjectPtr, const TEXTURE*, const Interior*)> flatten = [&](ObjectPtr object, const TEXTURE* texture,
                                                                                          const Interior* interior)
     {
@@ -791,7 +801,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         // an emitting surface is a source whatever its shape
         if (object->surfaceLight)
         {
-            leaves.push_back(Leaf{ object, placed, nullptr, nullptr });
+            leaves.push_back(Leaf{ object, placed, nullptr, nullptr, owner });
             return;
         }
         if (object->Texture != nullptr)
@@ -801,15 +811,19 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         CSGUnion* csg = dynamic_cast<CSGUnion*>(object);
         if ((csg != nullptr) && object->Clip.empty() && !Test_Flag(object, INVERTED_FLAG) && !object->surfaceLight)
         {
+            const ObjectPtr outer = owner;
+            if ((owner == nullptr) && (dynamic_cast<CSGMerge*>(object) != nullptr))
+                owner = object;
             for (ObjectPtr child : csg->children)
                 flatten(child, texture, interior);
+            owner = outer;
             return;
         }
         // an infinite part never has its box centre inside a domain; a sheet (a patch, or a shape that never holds a
         // point) has no inside to measure and belongs to the ordinates model
         if (Test_Flag(object, INFINITE_FLAG) || (object->Type & (PATCH_OBJECT | NO_INSIDE_OBJECT)))
             return;
-        leaves.push_back(Leaf{ object, placed, (texture != nullptr) ? texture : FirstTexture(object), interior });
+        leaves.push_back(Leaf{ object, placed, (texture != nullptr) ? texture : FirstTexture(object), interior, owner });
     };
     for (ObjectPtr object : scene->GetPreparedSet(set).objects)
     {
@@ -909,15 +923,14 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         candidate.material = found->second;
         candidate.role = kept.role;
         // a member's method 2 body, as its shading finds it (Trace::SubsurfaceObject): the union of subsurface members it is
-        // part of, else the placed CSG it lies in (a merge, or a union kept whole), else itself; only method 2 bridges gaps
+        // part of, else the outermost merge it lies in, else itself (a plain union names no hit); only method 2 bridges gaps
         if ((candidate.role == Role::Member) &&
             (((finish->SubsurfaceMethod != 0) ? finish->SubsurfaceMethod : scene->subsurfaceMethod) == kSubsurfaceMethodPointCloud))
         {
-            ObjectPtr body = (object->subsurfaceBody != nullptr) ? object->subsurfaceBody : leaf.placed;
+            ObjectPtr body = (object->subsurfaceBody != nullptr) ? object->subsurfaceBody : ((leaf.csg != nullptr) ? leaf.csg : object);
             candidate.body = body;
             candidate.bridge = Shading(0).ScatteringFieldBridge(body);
             bridging = bridging || (candidate.bridge > 0.0);
-            bridgeReach = std::max(bridgeReach, SubsurfaceBridgeReach(0.0, candidate.bridge));
         }
         candidates.push_back(candidate);
         (candidate.role == Role::Member ? grid->members : grid->occluders)++;
@@ -1061,7 +1074,6 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         {
             tracers[worker].reset(new Tracer(candidates, bins, Thread(worker)));
             tracers[worker]->bridging = bridging;
-            tracers[worker]->bridgeReach = bridgeReach;
         }
         Tracer& tracer = *tracers[worker];
         TraceThreadData* const thread = Thread(worker);
@@ -1109,10 +1121,10 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                     const std::vector<Run>& seen = tracer.runs;
                     const bool gapA = tracer.bridging && (firstRun != &seen.front()) && (firstRun->state == State::Member) &&
                                       (firstRun[-1].state == State::Air) && firstRun[-1].openA &&
-                                      (firstRun[-1].b - firstRun[-1].a < tracer.bridgeReach);
+                                      (firstRun[-1].b - firstRun[-1].a <= tracer.Reach(firstRun->face));
                     const bool gapB = tracer.bridging && (lastRun != &seen.back()) && (lastRun->state == State::Member) &&
                                       (lastRun[1].state == State::Air) && lastRun[1].openB &&
-                                      (lastRun[1].b - lastRun[1].a < tracer.bridgeReach);
+                                      (lastRun[1].b - lastRun[1].a <= tracer.Reach(lastRun[1].face));
                     const bool widenA = (firstRun->openA || gapA) && (w0 > d0);
                     const bool widenB = (lastRun->openB || gapB) && (w1 < d1);
                     if (!widenA && !widenB)

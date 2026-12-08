@@ -1405,6 +1405,9 @@ class Trace
         /// The body's bridge_gaps in scene units, resolved once per thread (on: its materials' longest diffusion length).
         double SubsurfaceBridge(ConstObjectPtr body);
         std::unordered_map<const void*, double> ssltBridges;
+        /// Boundary tables by quantised relative index, for a thread with no shared subsurface cache (a scattering field's
+        /// preparation resolving bridge_gaps on), so a body of many members builds each once.
+        std::map<double, std::shared_ptr<const SubsurfaceBoundary>> ownBoundaries;
         bool MaterialEnd(ObjectPtr object, const Vector3d& origin, const Vector3d& dir, double reach, double probe, TraceTicket& ticket,
                          Intersection& end, double& run, double bridge, bool sceneCrossings = false);
         double SubsurfaceSingleDepth(const Intersection& out, const Intersection& first, const Vector3d& direction, double distance, TraceTicket& ticket);
