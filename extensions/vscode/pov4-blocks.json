@@ -58,6 +58,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -112,6 +113,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -167,6 +169,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -221,6 +224,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -276,6 +280,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -330,6 +335,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -410,6 +416,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -476,6 +483,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -531,6 +539,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -588,6 +597,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -645,6 +655,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -706,6 +717,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -760,6 +772,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -814,6 +827,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -868,6 +882,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -922,6 +937,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -983,6 +999,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1037,6 +1054,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1091,6 +1109,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1146,6 +1165,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1201,6 +1221,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1255,6 +1276,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1309,6 +1331,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1367,6 +1390,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1421,6 +1445,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1475,6 +1500,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1572,6 +1598,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1669,6 +1696,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1766,6 +1794,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1863,6 +1892,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1960,6 +1990,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2057,6 +2088,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2115,6 +2147,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2173,6 +2206,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2232,6 +2266,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2295,6 +2330,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2372,6 +2408,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2438,6 +2475,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2505,6 +2543,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -3412,6 +3451,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -3487,6 +3527,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }

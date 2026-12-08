@@ -58,12 +58,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:1106 Parse_Bicubic_Patch",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "box": {
@@ -116,11 +117,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "cone": {
@@ -174,12 +176,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:3119 Parse_Cone",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "cubic": {
@@ -232,11 +235,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "cylinder": {
@@ -290,12 +294,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:3152 Parse_Cylinder",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "disc": {
@@ -348,11 +353,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "height_field": {
@@ -431,13 +437,14 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:3556 Parse_HField",
     "parser_materials.cpp:218 Parse_Image",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "isosurface_mesh": {
@@ -502,12 +509,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:3752 Parse_Isosurface_Body",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "lemon": {
@@ -561,12 +569,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:4318 Parse_Lemon",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "mesh": {
@@ -622,12 +631,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:4974 Parse_Mesh1",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "ovus": {
@@ -683,12 +693,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:6047 Parse_Ovus",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "parametric": {
@@ -748,12 +759,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:6200 Parse_Parametric",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "plane": {
@@ -806,11 +818,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "poly": {
@@ -863,11 +876,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "polygon": {
@@ -920,11 +934,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "polynomial": {
@@ -977,11 +992,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "prism": {
@@ -1041,12 +1057,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:6546 Parse_Prism",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "quadric": {
@@ -1099,11 +1116,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "quartic": {
@@ -1156,11 +1174,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "smooth_triangle": {
@@ -1214,13 +1233,14 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:6850 Parse_Smooth_Triangle",
     "parser.cpp:9800 Parse_Three_UVCoords",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "sor": {
@@ -1274,12 +1294,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:6939 Parse_Sor",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "sphere": {
@@ -1332,11 +1353,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "superellipsoid": {
@@ -1389,11 +1411,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "text": {
@@ -1450,12 +1473,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7364 Parse_TrueType",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "torus": {
@@ -1508,11 +1532,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "triangle": {
@@ -1565,11 +1590,12 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "composite": {
@@ -1665,12 +1691,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7579 Parse_Object",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "difference": {
@@ -1766,12 +1793,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7579 Parse_Object",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "intersection": {
@@ -1867,12 +1895,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7579 Parse_Object",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "light_group": {
@@ -1968,12 +1997,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7579 Parse_Object",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "merge": {
@@ -2069,12 +2099,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7579 Parse_Object",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "union": {
@@ -2170,12 +2201,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7579 Parse_Object",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "sphere_sweep": {
@@ -2232,12 +2264,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7083 Parse_Sphere_Sweep",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "lathe": {
@@ -2294,12 +2327,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:4130 Parse_Lathe",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "blob": {
@@ -2357,12 +2391,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:1233 Parse_Blob",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "mesh2": {
@@ -2424,12 +2459,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:5372 Parse_Mesh2",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "julia_fractal": {
@@ -2505,12 +2541,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:3947 Parse_Julia_Fractal",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "isosurface": {
@@ -2575,12 +2612,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:3752 Parse_Isosurface_Body",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "portal": {
@@ -2646,12 +2684,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:3228 Parse_Portal",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "default": {
@@ -2866,7 +2905,7 @@
    ],
    "nested": {},
    "sources": [
-    "parser_materials.cpp:5272 Parse_Material"
+    "parser_materials.cpp:5287 Parse_Material"
    ]
   },
   "pigment": {
@@ -3246,7 +3285,7 @@
    ],
    "nested": {},
    "sources": [
-    "parser_materials.cpp:4290 Parse_Interior"
+    "parser_materials.cpp:4305 Parse_Interior"
    ]
   },
   "refraction": {
@@ -3258,8 +3297,8 @@
    ],
    "nested": {},
    "sources": [
-    "parser_materials.cpp:4253 Parse_Interior_Refraction",
-    "parser_materials.cpp:4241 Parse_Refraction_Detail"
+    "parser_materials.cpp:4268 Parse_Interior_Refraction",
+    "parser_materials.cpp:4256 Parse_Refraction_Detail"
    ]
   },
   "media": {
@@ -3296,7 +3335,7 @@
     ]
    },
    "sources": [
-    "parser_materials.cpp:3734 Parse_Media"
+    "parser_materials.cpp:3749 Parse_Media"
    ]
   },
   "light": {
@@ -3323,7 +3362,7 @@
     ]
    },
    "sources": [
-    "parser_materials.cpp:4085 Parse_Light"
+    "parser_materials.cpp:4100 Parse_Light"
    ]
   },
   "bounce": {
@@ -3334,7 +3373,7 @@
    ],
    "nested": {},
    "sources": [
-    "parser_materials.cpp:4045 Parse_Light_Bounce"
+    "parser_materials.cpp:4060 Parse_Light_Bounce"
    ]
   },
   "attenuation": {
@@ -3345,7 +3384,7 @@
    ],
    "nested": {},
    "sources": [
-    "parser_materials.cpp:3950 Parse_Light_Attenuation"
+    "parser_materials.cpp:3965 Parse_Light_Attenuation"
    ]
   },
   "camera": {
@@ -3498,7 +3537,7 @@
     ]
    },
    "sources": [
-    "parser.cpp:8418 Parse_Global_Settings"
+    "parser.cpp:8416 Parse_Global_Settings"
    ]
   },
   "scattering_field": {
@@ -3624,12 +3663,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:7579 Parse_Object",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "light_source": {
@@ -3703,12 +3743,13 @@
      "importance"
     ],
     "subsurface": [
+     "bridge_gaps",
      "domain_cells"
     ]
    },
    "sources": [
     "parser.cpp:4553 Parse_Light_Source",
-    "parser.cpp:9047 Parse_Object_Mods"
+    "parser.cpp:9045 Parse_Object_Mods"
    ]
   },
   "image_map": {

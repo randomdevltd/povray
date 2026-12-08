@@ -3697,6 +3697,21 @@ void Parser::Parse_Texture_Transform (TEXTURE *Texture)
 }
 
 
+DBL Parser::Parse_Bridge_Gaps()
+{
+    // on and off are the words themselves, so a width of 1 mm is written 1, never on
+    Get_Token();
+    if (CurrentTrueTokenId() == ON_TOKEN)
+        return kSubsurfaceBridgeOn;
+    if (CurrentTrueTokenId() == OFF_TOKEN)
+        return 0.0;
+    Unget_Token();
+    const DBL width = Parse_Float();
+    if (!std::isfinite(width) || !(width >= 0.0))
+        Error("bridge_gaps must be on, off, or a finite gap width of 0 or more millimetres.");
+    return width;
+}
+
 DBL Parser::Parse_Domain_Cells()
 {
     const DBL cells = Parse_Float();

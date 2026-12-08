@@ -31,6 +31,24 @@ private:
     double offset, cursor;
 };
 
+// subsurface { bridge_gaps }: air between two crossings of a body is a gap its light crosses as material when the gap is no
+// wider than the bridge square to the face the run leaves, measured as the run along the ray times that face's |cosine|.
+// A run more than this many bridges long is never a gap: a grazing line leaving one part and meeting a far one does not
+// fuse them, at the cost of not bridging a gap crossed at less than about 3.6 degrees to its walls.
+const double kSubsurfaceBridgeSlant = 16.0;
+
+/// Whether air `run` long along a ray, leaving a face at |cosine| to it, is a gap a bridge (same units) crosses as material.
+inline bool SubsurfaceBridgesRun(double run, double cosine, double bridge)
+{
+    return (bridge > 0.0) && (run * std::max(cosine, 1.0 / kSubsurfaceBridgeSlant) <= bridge);
+}
+
+/// How far along a ray leaving a face at |cosine| to it a gap a bridge crosses can reach.
+inline double SubsurfaceBridgeReach(double cosine, double bridge)
+{
+    return bridge / std::max(cosine, 1.0 / kSubsurfaceBridgeSlant);
+}
+
 // Why an exit search failed, for the caller's message; the search never returns past one.
 enum class SubsurfaceExitFailure { NoCrossing, MissedCrossing };
 
@@ -65,12 +83,14 @@ inline double SubsurfaceBoundsReach(const Vector3d& point, const Vector3d& direc
 // start surface found again a rounding error ahead. The exit is the crossing that opens the first run without material.
 // Shift moves only the geometry query backwards; physical distances are measured from point. `fail` throws with the
 // caller's description. A caller asking only whether the material reaches `limit` gets the first crossing past it
-// once every run before it holds material, without the walk to the exit.
+// once every run before it holds material, without the walk to the exit. A run without material between two crossings
+// that SubsurfaceBridgesRun calls a gap of the body (bridge > 0) holds material for the walk; with a bridge the first run is
+// tested too, as a walk may have scattered in such a gap.
 template<typename Find, typename Owns, typename Contains, typename Outward, typename Fail>
 SubsurfaceInternalBoundary FindSubsurfaceInternalBoundary(const Vector3d& point, const Vector3d& direction,
     TraceTicket& ticket, double shift, double extent, double reach,
     Find&& find, Owns&& owns, Contains&& contains, Outward&& outward, Fail&& fail,
-    double limit = std::numeric_limits<double>::infinity())
+    double limit = std::numeric_limits<double>::infinity(), double bridge = 0.0)
 {
     SubsurfaceInternalRootQuery query(point, direction, shift);
     Ray ray(ticket, query.origin, direction, Ray::SubsurfaceRay);
@@ -107,8 +127,14 @@ SubsurfaceInternalBoundary FindSubsurfaceInternalBoundary(const Vector3d& point,
             closeCosine = std::abs(dot(normal, direction));
         }
         const double end = found ? query.Distance(hit.Depth) : std::max(reach, start);
+        // A walk that scattered in a gap its body bridges starts in air: where its first run is air the gap does not bridge
+        // (it left by the gap's mouth), the light leaves there, at its start.
+        if ((bridge > 0.0) && !opened && (!found || ((0.5 * end * closeCosine > roundoff) && !contains(point + direction * (0.5 * end)) &&
+                                                     !SubsurfaceBridgesRun(end, closeCosine, bridge))))
+            return SubsurfaceInternalBoundary{0.0, point, direction, roundoff};
         const bool decided = opened && (0.5 * (end - start) * std::min(openCosine, closeCosine) > roundoff);
-        const bool material = decided && contains(point + direction * (0.5 * (start + end)));
+        const bool material = decided && (contains(point + direction * (0.5 * (start + end))) ||
+                                           (found && SubsurfaceBridgesRun(end - start, std::max(openCosine, closeCosine), bridge)));
         if (decided && !material)
             return leave(crossing);
         if (found && (end > limit) && (!opened || material))

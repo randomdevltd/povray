@@ -9413,12 +9413,14 @@ ObjectPtr Parser::Parse_Object_Mods (ObjectPtr Object)
         END_CASE
 
         CASE(SUBSURFACE_TOKEN)
-            // the object's own subsurface point budget; the scene's #default otherwise
+            // the object's own subsurface point budget; the scene's #default otherwise; and the air gaps its light bridges
             Parse_Begin();
             EXPECT
                 OTHERWISE
                     if (CurrentTokenText() == "domain_cells")
                         Object->subsurfaceDomainCells = Parse_Domain_Cells();
+                    else if (CurrentTokenText() == "bridge_gaps")
+                        Object->subsurfaceBridgeGaps = Parse_Bridge_Gaps();
                     else
                     {
                         UNGET

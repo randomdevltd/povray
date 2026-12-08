@@ -6968,7 +6968,7 @@ void Trace::ComputeSingleScatteringCandidate(const LightSource& lightsource, con
     if (body != nullptr)
     {
         double run;
-        if (!MaterialEnd(body, bend_point, lightsourceray.Direction, HUGE_VAL, 0.0, ticket, xi, run))
+        if (!MaterialEnd(body, bend_point, lightsourceray.Direction, HUGE_VAL, 0.0, ticket, xi, run, SubsurfaceBridge(body)))
             return;
     }
     else if (!FindIntersection(SubsurfaceObject(out), xi, lightsourceray) || !IsSameSSLTObject(xi.Object, out.Object))
@@ -7440,7 +7440,8 @@ SubsurfaceInternalBoundary Trace::SubsurfaceInternalBoundaryAt(const Vector3d& p
         throw POV_EXCEPTION(kUncategorizedError, "Internal subsurface light found no exit from " + DescribeSubsurfaceObject(object) +
                             ((whole != object) ? " (part of " + DescribeSubsurfaceObject(whole) + ")" : std::string()) + ": " + text);
     };
-    return FindSubsurfaceInternalBoundary(point, direction, ticket, shift, extent, reach, find, owns, contains, outward, fail, limit);
+    return FindSubsurfaceInternalBoundary(point, direction, ticket, shift, extent, reach, find, owns, contains, outward, fail, limit,
+                                          SubsurfaceBridge((body != nullptr) ? body : whole));
 }
 
 bool Trace::SubsurfaceInternalConnection(const LightSource& light, const Vector3d& point, const Vector3d& toward,
@@ -9221,6 +9222,11 @@ void Trace::CastSubsurfaceLines(const SubsurfaceCloud& cloud, const SubsurfaceCe
             }
             if (ahead)
                 n.invert();
+            if ((cloud.parts->bridge > 0.0) && BridgedFace(cloud.object, in.IPoint, n, max(probe, in.Object->SurfaceTolerance()), cloud.parts->bridge, ticket))
+            {
+                threadData->Stats()[Subsurface_Cloud_Dropped_Bridged]++;
+                continue;
+            }
             if ((depth > 0.0) && (n[a] < 0.0) && (c + 1 < crossings.size()))
             {
                 threadData->Stats()[Subsurface_Walls]++;
@@ -9322,6 +9328,11 @@ void Trace::TakeMapPoints(const SubsurfaceCloud& cloud, const SubsurfaceCellKey&
                 if (!MapPointOnSurface(cloud.object, *cloud.map, leaf, point.position, normal))
                 {
                     threadData->Stats()[Subsurface_Cloud_Dropped_Inside]++;
+                    continue;
+                }
+                if (MapPointBridged(cloud.object, *cloud.map, leaf, point.position, normal, cloud.parts->bridge))
+                {
+                    threadData->Stats()[Subsurface_Cloud_Dropped_Bridged]++;
                     continue;
                 }
                 for (int k = 0; k < 3; k++)
@@ -9749,7 +9760,7 @@ bool Trace::ReadCloudInternal(const Intersection& out, const Ray& eye, const Vec
     const double probe = MapProbe(cloud, out.Object);
     Intersection far;
     double run;
-    const bool through = MaterialEnd(cloud.object, x - n * probe, -n, cloud.reach / mm, probe, ticket, far, run);
+    const bool through = MaterialEnd(cloud.object, x - n * probe, -n, cloud.reach / mm, probe, ticket, far, run, cloud.parts->bridge);
     Vector3d u1, u2;
     ComputeSurfaceTangents(n, u1, u2);
     cloud.internalServed = GatherCloudInternal(x, n, u1, u2, through ? (run + probe) * mm : -1.0, cloud.internalClass, cloud,
@@ -9839,39 +9850,52 @@ void Trace::CollectCrossings(ObjectPtr object, const Vector3d& origin, const Vec
 
 // The shortest diffusion length 1/sigma_tr, in mm, of a texture's method 2 flesh at its own colours, over its carried
 // channels: HUGE_VAL where it has no subsurface, 0 where that colour varies over the surface or the texture is layered.
-double Trace::SubsurfaceTextureLength(const TEXTURE *texture, double eta)
+double Trace::SubsurfaceTextureLength(const TEXTURE *texture, double eta, bool longest)
 {
+    // longest (bridge_gaps on): the longest length any of its layers, map entries and colours can have, a pattern taken as
+    // white; a layer with no subsurface diffuses nothing
     if (texture == nullptr)
         return 0.0;
     if (texture->Blend_Map)
     {
-        double length = HUGE_VAL;
+        double length = longest ? 0.0 : HUGE_VAL;
         for (const TextureBlendMapEntry& entry : texture->Blend_Map->Blend_Map_Entries)
-            length = min(length, SubsurfaceTextureLength(entry.Vals, eta));
+        {
+            const double entryLength = SubsurfaceTextureLength(entry.Vals, eta, longest);
+            length = longest ? max(length, entryLength) : min(length, entryLength);
+        }
         return length;
     }
     const FINISH *finish = texture->Finish;
-    if (texture->Next != nullptr)
+    const double below = (longest && (texture->Next != nullptr)) ? SubsurfaceTextureLength(texture->Next, eta, true) : 0.0;
+    if ((texture->Next != nullptr) && !longest)
         return 0.0;
     if ((finish == nullptr) || !finish->UseSubsurface)
-        return HUGE_VAL;
+        return longest ? below : HUGE_VAL;
     std::vector<MathColour> colours;
     if (finish->SubsurfaceHasColour)
     {
         const PIGMENT* flesh = finish->SubsurfacePigment;
         if ((flesh != nullptr) && (flesh->Type != PLAIN_PATTERN))
-            return 0.0;
-        colours.push_back(flesh != nullptr ? flesh->colour.colour() : finish->SubsurfaceColour);
+        {
+            if (!longest)
+                return 0.0;
+            colours.push_back(MathColour(1.0));
+        }
+        else
+            colours.push_back(flesh != nullptr ? flesh->colour.colour() : finish->SubsurfaceColour);
     }
     else if ((texture->Pigment != nullptr) && (texture->Pigment->Type == PLAIN_PATTERN))
         colours.push_back(texture->Pigment->colour.colour());
     else if (const ColourBlendMap *map = (texture->Pigment != nullptr) ? dynamic_cast<const ColourBlendMap*>(texture->Pigment->Blend_Map.get()) : nullptr)
         for (const ColourBlendMap::Entry& entry : map->Blend_Map_Entries)
             colours.push_back(entry.Vals.colour());
+    else if (longest)
+        colours.push_back(MathColour(1.0));
     else
         return 0.0;
     const std::shared_ptr<const SubsurfaceBoundary> boundary = threadData->subsurfaceCache->Boundary(SubsurfaceBoundary::Quantise(eta));
-    double length = HUGE_VAL;
+    double length = longest ? below : HUGE_VAL;
     for (const MathColour& colour : colours)
     {
         const PreciseMathColour albedo = boundary->GetReducedAlbedo(colour.ClippedLower(0.0) * finish->Diffuse);
@@ -9882,7 +9906,8 @@ double Trace::SubsurfaceTextureLength(const TEXTURE *texture, double eta)
                 continue;
             // an albedo of 1 never fades, so its length is bounded as the shading bounds an albedo of 0
             const double a = clip(double(albedo[j]), kSubsurfaceAlbedoFloor, 1.0 - kSubsurfaceAlbedoFloor);
-            length = min(length, translucency * a / SubsurfaceDipole(a, *boundary).sigma);
+            const double channel = translucency * a / SubsurfaceDipole(a, *boundary).sigma;
+            length = longest ? max(length, channel) : min(length, channel);
         }
     }
     return length;
@@ -9894,6 +9919,7 @@ const Trace::SubsurfaceParts& Trace::FindSubsurfaceParts(ObjectPtr object, Prepa
     SubsurfaceParts& parts = ssltParts[std::make_pair((const void*)object, preparedSetId)];
     if (!parts.sets.empty())
         return parts;
+    parts.bridge = SubsurfaceBridge(object);
     // A disc cutting an intersection or difference is a half-space there, not a sheet.
     std::vector<ConstObjectPtr> leaves;
     std::vector<char> cutters;
@@ -9985,7 +10011,8 @@ const Trace::SubsurfaceParts& Trace::FindSubsurfaceParts(ObjectPtr object, Prepa
                 {
                     parts.depthLevel = level - 1;
                     parts.spacing = (*parts.map)->Spacing(parts.depthLevel) * areaScale();
-                    threadData->subsurfaceCache->ReportBudget(object, { DescribeSubsurfaceObject(object), parts.area, budget(), parts.spacing, parts.depthLevel });
+                    threadData->subsurfaceCache->ReportBudget(object, { DescribeSubsurfaceObject(object), parts.area, budget(), parts.spacing, parts.depthLevel,
+                                                                 parts.bridge * sceneData->mmPerUnit });
                 }
                 break;
             }
@@ -9999,7 +10026,9 @@ const Trace::SubsurfaceParts& Trace::FindSubsurfaceParts(ObjectPtr object, Prepa
             for (const surface_map::Map::Part& part : read.parts)
                 for (const surface_map::Map::Chunk *chunk : part.chunks)
                     for (const surface_map::Record& record : chunk->records)
-                        if (MapPointOnSurface(object, *parts.map, object->Surface_Leaf(record.leaf), parts.map->Position(part, record), parts.map->Normal(record)))
+                        if (MapPointOnSurface(object, *parts.map, object->Surface_Leaf(record.leaf), parts.map->Position(part, record), parts.map->Normal(record)) &&
+                            !MapPointBridged(object, *parts.map, object->Surface_Leaf(record.leaf), parts.map->Position(part, record), parts.map->Normal(record),
+                                             parts.bridge))
                         {
                             parts.area += parts.map->Weight(part, record);
                             mapArea += part.weight;
@@ -10011,7 +10040,8 @@ const Trace::SubsurfaceParts& Trace::FindSubsurfaceParts(ObjectPtr object, Prepa
             if (parts.depthLevel <= level)
             {
                 parts.spacing = (*parts.map)->Spacing(parts.depthLevel) * areaScale();
-                threadData->subsurfaceCache->ReportBudget(object, { DescribeSubsurfaceObject(object), parts.area, budget(), parts.spacing, parts.depthLevel });
+                threadData->subsurfaceCache->ReportBudget(object, { DescribeSubsurfaceObject(object), parts.area, budget(), parts.spacing, parts.depthLevel,
+                                                                 parts.bridge * sceneData->mmPerUnit });
                 break;
             }
         }
@@ -10027,6 +10057,152 @@ bool Trace::MapPointOnSurface(ObjectPtr object, const surface_map::Instance& map
         return true;
     const double probe = max(leaf->SurfaceTolerance(), double(std::numeric_limits<float>::epsilon()) * map->Unit() * map.Stretch());
     return !InsideByBounds(p + n * probe, object, &n) || !InsideByBounds(p - n * probe, object, &n);
+}
+
+// A map point on the surface whose outward normal meets the body again within its bridge faces an air gap the body's light
+// crosses as material (subsurface { bridge_gaps }), so it is no surface of that light, as a face inside on both sides is not.
+bool Trace::MapPointBridged(ObjectPtr object, const surface_map::Instance& map, ConstObjectPtr leaf, const Vector3d& p, const Vector3d& n,
+                            double bridge)
+{
+    if (!(bridge > 0.0))
+        return false;
+    const double probe = max(leaf->SurfaceTolerance(), double(std::numeric_limits<float>::epsilon()) * map->Unit() * map.Stretch());
+    const Vector3d outward = InsideByBounds(p + n * probe, object, &n) ? -n : n;
+    TraceTicket ticket(1, 0.0);
+    return BridgedFace(object, p, outward, probe, bridge, ticket);
+}
+
+bool Trace::BridgedFace(ObjectPtr object, const Vector3d& p, const Vector3d& outward, double probe, double bridge, TraceTicket& ticket)
+{
+    if (!(bridge > probe))
+        return false;
+    Intersection hit;
+    Ray ray(ticket, p + outward * probe, outward, Ray::SubsurfaceRay);
+    return BodyHit(object, hit, ray, bridge - probe);
+}
+
+bool Trace::BridgesGap(ObjectPtr object, const Intersection& exit, const Vector3d& past, const Vector3d& dir, double bridge,
+                       TraceTicket& ticket, Intersection& far, double& across)
+{
+    if (!(bridge > 0.0))
+        return false;
+    // the gap's width is measured square to the face the material ends at, as the internal paths measure it
+    Intersection at(exit);
+    Vector3d normal;
+    at.Object->Normal(normal, &at, threadData);
+    const double length = normal.length();
+    const double cosine = (length > 0.0) ? fabs(dot(normal, dir)) / length : 1.0;
+    const double reach = SubsurfaceBridgeReach(cosine, bridge);
+    Ray ray(ticket, past, dir, Ray::SubsurfaceRay);
+    if (!BodyHit(object, far, ray, reach))
+        return false;
+    // a slit's two faces are near parallel; curved faces apart (two parts) meet the run at different slants
+    across = far.Depth;
+    return SubsurfaceBridgesRun(across, max(cosine, FaceCosine(far, dir)), bridge);
+}
+
+// The body's nearest hit along a ray within length (scene units): a union is entered only through its children whose boxes
+// the segment crosses, so a short probe in a body of thousands of members tests the few about it, not every member along the
+// whole line.
+bool Trace::BodyHit(ObjectPtr object, Intersection& hit, const Ray& ray, double length)
+{
+    const CSGUnion *csg = dynamic_cast<const CSGUnion*>(object);
+    if ((csg == nullptr) || (dynamic_cast<const CSGMerge*>(object) != nullptr) || !object->Clip.empty() ||
+        Test_Flag(object, INVERTED_FLAG) || !object->Bound.empty())
+        return FindIntersection(object, hit, ray, length) && (hit.Depth <= length);
+    struct Visit { Trace *trace; const Ray& ray; double length; Intersection& best; bool found; } visit{this, ray, length, hit, false};
+    csg->Visit_Ray_Children(ray, 0.0, length, [](void *context, ObjectPtr child)
+    {
+        Visit& v = *static_cast<Visit*>(context);
+        if ((child->Type & LIGHT_SOURCE_OBJECT) && reinterpret_cast<LightSource*>(child)->children.empty())
+            return;
+        Intersection near;
+        if (v.trace->BodyHit(child, near, v.ray, v.length) && (!v.found || (near.Depth < v.best.Depth)))
+        {
+            v.best = near;
+            v.length = near.Depth;
+            v.found = true;
+        }
+    }, &visit);
+    return visit.found;
+}
+
+// |cos| between a hit's face and a direction, 1 where the face gives no normal.
+double Trace::FaceCosine(const Intersection& hit, const Vector3d& dir)
+{
+    Intersection at(hit);
+    Vector3d normal;
+    at.Object->Normal(normal, &at, threadData);
+    const double length = normal.length();
+    return (length > 0.0) ? fabs(dot(normal, dir)) / length : 1.0;
+}
+
+// The probes of creases and steps: an air gap the body bridges (subsurface { bridge_gaps }) is material, found as the body
+// lying on both sides of the point along an axis or the caller's way out, the two faces within the bridge of each other
+// square to the face ahead (the rule of runs across gaps), so a joint at any angle to the axes counts.
+bool Trace::MaterialAt(const SubsurfaceCloud& cloud, const Vector3d& point, const Vector3d *out)
+{
+    if (InsideByBounds(point, cloud.object, out))
+        return true;
+    const double bridge = cloud.parts->bridge;
+    if (!(bridge > 0.0))
+        return false;
+    TraceTicket ticket(1, 0.0);
+    ticket.preparedSetId = cloud.preparedSetId;
+    Vector3d axes[4] = { Vector3d(1.0, 0.0, 0.0), Vector3d(0.0, 1.0, 0.0), Vector3d(0.0, 0.0, 1.0), Vector3d(0.0) };
+    const int count = ((out != nullptr) && (out->length() > 0.0)) ? 4 : 3;
+    if (count == 4)
+        axes[3] = out->normalized();
+    const double longest = SubsurfaceBridgeReach(0.0, bridge);
+    for (int k = 0; k < count; k++)
+    {
+        Intersection ahead, behind;
+        Ray forward(ticket, point, axes[k], Ray::SubsurfaceRay);
+        if (!BodyHit(cloud.object, ahead, forward, longest))
+            continue;
+        const double cosine = FaceCosine(ahead, axes[k]);
+        const double reach = SubsurfaceBridgeReach(cosine, bridge);
+        if (!(ahead.Depth < reach))
+            continue;
+        Ray backward(ticket, point, -axes[k], Ray::SubsurfaceRay);
+        if (BodyHit(cloud.object, behind, backward, reach - ahead.Depth) &&
+            SubsurfaceBridgesRun(ahead.Depth + behind.Depth, max(cosine, FaceCosine(behind, axes[k])), bridge))
+            return true;
+    }
+    return false;
+}
+
+// A body's subsurface { bridge_gaps } in scene units: a stated width in millimetres, or on, its members' longest diffusion length.
+double Trace::SubsurfaceBridge(ConstObjectPtr body)
+{
+    if ((body == nullptr) || (body->subsurfaceBridgeGaps == 0.0))
+        return 0.0;
+    auto known = ssltBridges.find(body);
+    if (known != ssltBridges.end())
+        return known->second;
+    double width = body->subsurfaceBridgeGaps;
+    if (width == kSubsurfaceBridgeOn)
+    {
+        width = 0.0;
+        std::vector<ConstObjectPtr> stack(1, body);
+        while (!stack.empty())
+        {
+            ConstObjectPtr part = stack.back();
+            stack.pop_back();
+            if (part->Type & IS_COMPOUND_OBJECT)
+            {
+                for (ConstObjectPtr child : static_cast<const CSG*>(part)->children)
+                    stack.push_back(child);
+                continue;
+            }
+            const Interior *interior = part->interior ? part->interior.get() : body->interior.get();
+            const double eta = (interior != nullptr) ? interior->IOR / sceneData->atmosphereIOR : 1.0;
+            const double length = SubsurfaceTextureLength(part->Texture, (eta > 0.0) && std::isfinite(eta) ? eta : 1.0, true);
+            if ((length > width) && std::isfinite(length))
+                width = length;
+        }
+    }
+    return ssltBridges[body] = width / sceneData->mmPerUnit;
 }
 
 // An object for a message: its shape, its first tag if it has one, and the centre of its bounds.
@@ -10498,7 +10674,7 @@ bool Trace::CreaseInMaterial(const SubsurfaceCloud& cloud, const Vector3d& x, co
     Vector3d middle = onCrease + crease * (0.5 * (dot(x - onCrease, crease) + dot(p - onCrease, crease)));
     double probe = kCloudCreaseProbe * cloud.spacing;
     const Vector3d out = (n + np).normalized(), lean = out + (n - np) * kCloudCreaseLean, up = n + kCloudProbeSkew;
-    return InsideByBounds(middle - out * probe, cloud.object, &lean) && InsideByBounds(middle + (np - n) * probe, cloud.object, &up);
+    return MaterialAt(cloud, middle - out * probe, &lean) && MaterialAt(cloud, middle + (np - n) * probe, &up);
 }
 
 // Whether parallel faces at different heights, x's and p's, join through the material: below the higher one, at the lower
@@ -10513,12 +10689,12 @@ bool Trace::StepInMaterial(const SubsurfaceCloud& cloud, const Vector3d& x, cons
     if (offset > 0.0)
     {
         Vector3d lateral = p - x - n * offset;
-        return InsideByBounds(p - n * (offset + probe), cloud.object, &up) && (lateral.length() <= SubsurfaceEscape(cloud, x, n, lateral));
+        return MaterialAt(cloud, p - n * (offset + probe), &up) && (lateral.length() <= SubsurfaceEscape(cloud, x, n, lateral));
     }
     const Vector3d& lower = (offset < 0.0) ? p : x;
     const Vector3d& upper = (offset < 0.0) ? x : p;
     Vector3d under = upper - n * fabs(offset);
-    return InsideByBounds(under - n * probe, cloud.object, &up) && InsideByBounds((under + lower) * 0.5 - n * probe, cloud.object, &up);
+    return MaterialAt(cloud, under - n * probe, &up) && MaterialAt(cloud, (under + lower) * 0.5 - n * probe, &up);
 }
 
 // FindIntersection for a caller that needs only the nearest hit's depth: a mesh skips the boxes behind its nearest hit.
@@ -10546,9 +10722,10 @@ bool Trace::FindNearestDepth(ObjectPtr object, Intersection& isect, const Ray& r
     return closest < HUGE_VAL;
 }
 
-double Trace::MaterialRun(ObjectPtr object, const Vector3d& origin, const Vector3d& dir, double reach, double step, TraceTicket& ticket)
+double Trace::MaterialRun(ObjectPtr object, const Vector3d& origin, const Vector3d& dir, double reach, double step, double bridge, TraceTicket& ticket)
 {
-    // A crossing inside on both sides (a union's inner face) does not end the material.
+    // A crossing inside on both sides (a union's inner face) does not end the material, nor does an air gap the body bridges,
+    // whose two faces count as two such crossings, as two overlapping members' would.
     double run = 0.0;
     for (int tries = 0; tries < kThinFaces; tries++)
     {
@@ -10558,7 +10735,14 @@ double Trace::MaterialRun(ObjectPtr object, const Vector3d& origin, const Vector
             return HUGE_VAL;
         run += hit.Depth;
         if (!InsideByBounds(origin + dir * (run + step), object, &dir))
-            return run;
+        {
+            Intersection far;
+            double across;
+            if (!BridgesGap(object, hit, origin + dir * (run + step), dir, bridge, ticket, far, across))
+                return run;
+            run += step + across;
+            tries++;
+        }
         run += step;
     }
     return HUGE_VAL;
@@ -10577,7 +10761,7 @@ double Trace::SubsurfaceEscape(const SubsurfaceCloud& cloud, const Vector3d& x, 
         {
             double angle = 2.0 * M_PI * k / kEscapeDirections;
             ssltEscape[k] = MaterialRun(cloud.object, x - n * probe, t1 * cos(angle) + t2 * sin(angle), cloud.reach / sceneData->mmPerUnit,
-                                        1e-3 * cloud.spacing, *ssltEscapeTicket);
+                                        1e-3 * cloud.spacing, cloud.parts->bridge, *ssltEscapeTicket);
         }
     }
     // A straight edge at distance a lies a / cos(angle) away, so 1 / run is interpolated between directions.
@@ -10998,7 +11182,7 @@ double Trace::MapProbe(const SubsurfaceCloud& cloud, ConstObjectPtr part) const
 // Where the material along dir from origin ends within reach (scene units): the first crossing past which the object is not
 // inside, so a face with material on both sides (a union's inner face) does not end it; false if none does within reach.
 bool Trace::MaterialEnd(ObjectPtr object, const Vector3d& origin, const Vector3d& dir, double reach, double probe, TraceTicket& ticket,
-                        Intersection& end, double& run, bool sceneCrossings)
+                        Intersection& end, double& run, double bridge, bool sceneCrossings)
 {
     const double extent = Vector3d(object->BBox.size).length();
     Vector3d start = origin;
@@ -11016,7 +11200,14 @@ bool Trace::MaterialEnd(ObjectPtr object, const Vector3d& origin, const Vector3d
         start = SubsurfaceBoundaryProbe(end.IPoint, dir, max(probe, end.Object->SurfaceTolerance()), extent);
         const PreciseInsideScope precision(threadData);
         if (!InsideByBounds(start, object, &dir))
-            return true;
+        {
+            // an air gap the body bridges is material: the run goes on from its far face
+            Intersection far;
+            double across;
+            if (!BridgesGap(object, end, start, dir, bridge, ticket, far, across))
+                return true;
+            start = SubsurfaceBoundaryProbe(far.IPoint, dir, max(probe, far.Object->SurfaceTolerance()), extent);
+        }
         run = dot(start - origin, dir);
     }
     return false;
@@ -11028,13 +11219,22 @@ double Trace::SubsurfaceSingleDepth(const Intersection& out, const Intersection&
     ObjectPtr body = out.Object->subsurfaceBody;
     if ((body == nullptr) || (first.Object == nullptr) || (first.Object->subsurfaceBody != body))
         return distance;
-    const Vector3d past = SubsurfaceBoundaryProbe(first.IPoint, direction, first.Object->SurfaceTolerance(), Vector3d(body->BBox.size).length());
+    const double extent = Vector3d(body->BBox.size).length();
+    Vector3d past = SubsurfaceBoundaryProbe(first.IPoint, direction, first.Object->SurfaceTolerance(), extent);
     const PreciseInsideScope precision(threadData);
+    const double bridge = SubsurfaceBridge(body);
     if (!InsideByBounds(past, body, &direction))
-        return distance;
+    {
+        // the first face may be a bridged gap's wall: the bend may lie past the gap
+        Intersection far;
+        double across;
+        if (!BridgesGap(body, first, past, direction, bridge, ticket, far, across))
+            return distance;
+        past = SubsurfaceBoundaryProbe(far.IPoint, direction, far.Object->SurfaceTolerance(), extent);
+    }
     Intersection end;
     double run;
-    return MaterialEnd(body, past, direction, HUGE_VAL, 0.0, ticket, end, run, true)
+    return MaterialEnd(body, past, direction, HUGE_VAL, 0.0, ticket, end, run, bridge, true)
         ? distance + ((past - first.IPoint).length() + run) * sceneData->mmPerUnit : HUGE_VAL;
 }
 
@@ -11130,7 +11330,10 @@ bool Trace::ComputeMapDiffusion(const Intersection& out, const Vector3d& base, c
     const double probe = MapProbe(cloud, out.Object);
     Intersection far;
     double run;
-    const bool through = MaterialEnd(cloud.object, x - n * probe, -n, reach / mm, probe, ticket, far, run);
+    const bool through = MaterialEnd(cloud.object, x - n * probe, -n, reach / mm, probe, ticket, far, run, cloud.parts->bridge);
+    // An exit point on a face its body bridges (a wall of a gap narrower than bridge_gaps) has no points of its own face: it is
+    // no surface of the body's light, so its near disc takes the light the nearest points give the face about it.
+    const bool bridgedExit = (cloud.parts->bridge > 0.0) && BridgedFace(cloud.object, x, n, probe, cloud.parts->bridge, ticket);
     ssltThin.active = false;
     if (through)
         SetThinTables((run + probe) * mm, profile, false);
@@ -11293,7 +11496,12 @@ bool Trace::ComputeMapDiffusion(const Intersection& out, const Vector3d& base, c
     // One point's area about the exit point is lit as the exit point is, unless every light it faces is blocked there: a
     // point apart reaches past bricks and crevices, so the lights' share is then drawn over the disc, as on a coarse cloud.
     PreciseMathColour nearLight = nearShare * PreciseMathColour(here);
-    if (cloud.exitShadowed)
+    if (bridgedExit && own.any)
+    {
+        threadData->Stats()[Subsurface_Cloud_Bridged_Exit]++;
+        nearLight = nearShare * PreciseMathColour(own.At(here));
+    }
+    else if (cloud.exitShadowed)
     {
         threadData->Stats()[Subsurface_Cloud_Near_Field]++;
         nearLight = ComputeCloudNearField(out, base, n, cloud, profile, radius, ticket, DeriveKey(key, kDrawSubsurface, 10)) * PreciseMathColour(factor) +
@@ -11396,7 +11604,7 @@ void Trace::SetUpSubsurfaceThin(const SubsurfaceCloud& cloud, const Vector3d& x,
     SubsurfaceThin& thin = ssltThin;
     thin.active = false;
     double mm = sceneData->mmPerUnit, step = 1e-3 * cloud.spacing;
-    double depth = MaterialRun(cloud.object, x - n * step, -n, cloud.reach / mm, step, ticket);
+    double depth = MaterialRun(cloud.object, x - n * step, -n, cloud.reach / mm, step, cloud.parts->bridge, ticket);
     if (!(depth < HUGE_VAL))
         return;
     SetThinTables((depth + step) * mm, profile, true);

@@ -1319,6 +1319,7 @@ class Trace
             double area = 0.0; ///< on the map: the object's surface area from the map's coarsest read that finds any, in scene units squared; 0 if none does
             int depthLevel = 0; ///< on the map: the level its points are read at, from its domain_cells over its area
             double spacing = 0.0; ///< on the map: that level's spacing on this copy, in scene units
+            double bridge = 0.0; ///< the widest air gap the body's light crosses as material (subsurface { bridge_gaps }), in scene units; 0 for none
         };
 
         struct SubsurfaceCloud
@@ -1386,8 +1387,24 @@ class Trace
         void SetThinTables(double depth, const SubsurfaceProfile& profile, bool gate);
         double MapProbe(const SubsurfaceCloud& cloud, ConstObjectPtr part) const;
         bool MapPointOnSurface(ObjectPtr object, const surface_map::Instance& map, ConstObjectPtr leaf, const Vector3d& p, const Vector3d& n);
+        /// Whether a map point on the surface faces a gap its body bridges (bridge in scene units), so it is no surface of the body's light.
+        bool MapPointBridged(ObjectPtr object, const surface_map::Instance& map, ConstObjectPtr leaf, const Vector3d& p, const Vector3d& n,
+                             double bridge);
+        /// Whether the object lies within bridge (scene units) of p along its outward normal, from probe off p: p faces a bridged gap.
+        bool BridgedFace(ObjectPtr object, const Vector3d& p, const Vector3d& outward, double probe, double bridge, TraceTicket& ticket);
+        /// Whether the air past exit (a crossing where the material ends along dir, past it at `past`) is a gap the body bridges;
+        /// if so, `far` is the crossing that closes it and `across` its distance from past.
+        bool BridgesGap(ObjectPtr object, const Intersection& exit, const Vector3d& past, const Vector3d& dir, double bridge,
+                        TraceTicket& ticket, Intersection& far, double& across);
+        /// InsideByBounds, or in an air gap the cloud's body bridges.
+        double FaceCosine(const Intersection& hit, const Vector3d& dir);
+        bool BodyHit(ObjectPtr object, Intersection& hit, const Ray& ray, double length);
+        bool MaterialAt(const SubsurfaceCloud& cloud, const Vector3d& point, const Vector3d *out);
+        /// The body's bridge_gaps in scene units, resolved once per thread (on: its materials' longest diffusion length).
+        double SubsurfaceBridge(ConstObjectPtr body);
+        std::unordered_map<const void*, double> ssltBridges;
         bool MaterialEnd(ObjectPtr object, const Vector3d& origin, const Vector3d& dir, double reach, double probe, TraceTicket& ticket,
-                         Intersection& end, double& run, bool sceneCrossings = false);
+                         Intersection& end, double& run, double bridge, bool sceneCrossings = false);
         double SubsurfaceSingleDepth(const Intersection& out, const Intersection& first, const Vector3d& direction, double distance, TraceTicket& ticket);
         bool ComputeMapDiffusion(const Intersection& out, const Vector3d& base, const SubsurfaceProfile& profile, double ftOut,
                                  SubsurfaceCloud& cloud, MathColour& diffuse, TraceTicket& ticket, std::uint64_t key);
@@ -1447,7 +1464,7 @@ class Trace
                                                const double* shares = nullptr, size_t facets = 1, double lightSamples = 1.0);
         double ComputeFacetsEntry(const Vector3d& side, const Vector3d* facets, const double* shares, size_t count, const Vector3d& direction, double eta);
         const SubsurfaceParts& FindSubsurfaceParts(ObjectPtr object, PreparedSetId preparedSetId);
-        double SubsurfaceTextureLength(const TEXTURE *texture, double eta);
+        double SubsurfaceTextureLength(const TEXTURE *texture, double eta, bool longest = false);
         std::string DescribeSubsurfaceObject(ConstObjectPtr object);
         bool SubsurfaceSheet(ConstObjectPtr part, bool cutter, SubsurfaceCache *shared);
         bool StepInMaterial(const SubsurfaceCloud& cloud, const Vector3d& x, const Vector3d& n, const Vector3d& p, const Vector3d& np);
@@ -1457,7 +1474,7 @@ class Trace
         std::unordered_map<const void*, bool> ssltClosedMeshes; ///< whether a mesh met by InsideByBounds is closed
         std::unique_ptr<PhotonGatherer> cloudGatherer; ///< this thread's gatherer for lighting cloud points
         /// How far the material runs from origin along dir before it leaves the object, up to reach; see doc/PERF.md.
-        double MaterialRun(ObjectPtr object, const Vector3d& origin, const Vector3d& dir, double reach, double step, TraceTicket& ticket);
+        double MaterialRun(ObjectPtr object, const Vector3d& origin, const Vector3d& dir, double reach, double step, double bridge, TraceTicket& ticket);
         /// How far the material runs from under the exit point x toward a direction in its tangent plane, from runs along a
         /// few directions kept for the shading point.
         double SubsurfaceEscape(const SubsurfaceCloud& cloud, const Vector3d& x, const Vector3d& n, const Vector3d& toward);
