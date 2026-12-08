@@ -1490,7 +1490,7 @@ diffusion profile has fallen to single-float precision of its value at the exit 
 `source/core/render/trace.cpp`): a numerical cutoff on the profile, beyond which a point's weight is lost in rounding.
 
 **What was wrong.** The lit cells were the map's cubes as wide as the reach. On a body of white material that diffuses far
-the reach is a large share of the body: the brick snowman's body (its own `domain_cells 131072`, a diffusion length of
+the reach is a large share of the body: a union of 7,603 bricks (its own `domain_cells 131072`, a diffusion length of
 11.6 mm) has a reach of 84 mm and its body made 4 cells. A pixel needing any of its points waited for a quarter of the body
 to be built and lit. The threads that needed the cell took its lighting jobs, but the rest went on to new pixel blocks and
 only helped once no block was left.
@@ -1512,11 +1512,20 @@ area, surface and emitter light draws, buried-light paths): they are seeded by t
 index among that read's points. The index needs every record of the read sorted into points and dropped ones (a record on
 a sheet, or inside the union where parts overlap); the first cell cut from a read does that once, as the reach-wide cell
 did, and shares it with the read's other cells (four bytes a record, counted with the surface maps). The map casts no
-more lines than before; a cell whose cube another cell has read finishes its casting at its first job. Two things can
-still move the image. Each cell builds its own hierarchy to sum distant points, so the groups `error_bound` merges stop
-at the cells' faces; and single scattering's shadow lookup compares the points of the one gathered cell holding the
-point, so with smaller cells other points vote on whether a cached shadow can be reused (on the snowman below the
-shadow rays came out the same).
+more lines than before; a cell whose cube another cell has read finishes its casting at its first job. One thing can
+still move the image: each cell builds its own hierarchy to sum distant points, so the groups `error_bound` merges stop
+at the cells' faces. Summing as the reach-wide cell did would need every point under a reach-wide group lit, including
+those beyond the shading point's reach, which is the wait the smaller cells remove.
+
+Single scattering's cached-shadow lookup reads the points of the hierarchy's leaf nearest where light enters; which
+points those are depends on the hierarchy, so a lookup in the small cell holding the point let other points vote on
+whether a cached shadow could be reused, and lit rims changed by up to 43 levels. The lookup now reads the hierarchy the
+reach-wide cube's points have as one cell (`SubsurfaceReachTree`): the first lookup in a cube builds the cube's cells,
+puts their lit points back in the order of the cube's map read and builds the hierarchy over them as a cell builds its
+own, keeping only its boxes, the points' facing and their shadows (counted with the surface maps). One thread builds a
+cube's hierarchy while the others that need it wait; a fresh photon shooting drops those that read photons with their
+cells. The cube is found as the gather found the reach-wide cubes about the exit point, so the same points vote as
+before the cube was cut.
 
 Bodies whose points read the radiosity cache or carry a buried volume light keep reach-wide cells: a point without a
 radiosity sample takes its cell's mean, and a buried light's nearest point is sought over the cells about the exit point,
@@ -1533,7 +1542,7 @@ whichever thread builds it.
 jobs (taking their points from the map read, building their hierarchy) and the thread-seconds threads spent waiting on
 cells with none of their jobs left to take.
 
-**Measured** on the brick snowman (a union of 7,603 bricks, the body's own `domain_cells 131072`, its reach level 1:
+**Measured** on a large brick body (a union of 7,603 bricks, the body's own `domain_cells 131072`, its reach level 1:
 84 mm cubes), lit by panels above and below, a low sun and an emitting heart under its front, two cameras from one parse (a 300×400 orbit view and a 320×320
 heart close-up), 8 threads, the same scene copy and sampling, counted (`pcount`, user-space instructions over every
 thread):
@@ -1562,11 +1571,12 @@ levels with 0.11% of pixels over 3 (at most 7), and the orbit view's to 0.026 le
 to 0.02 moves the orbit view by as much (0.026 levels) as the cells do.
 
 The stock scenes in `scenes/subsurface` at 320×240: `subsurface.pov` (method 1) and `material-matrix.pov` (its first
-column; 11 cells before, 12 after) come out identical. `skin-closeup.pov` (1 cell before, 4 after) differs in 59 pixels
-by more than 3 levels (at most 25) and `skin_normals.pov` (3 cells before, 12 after) in 188 (at most 43), on the lit
-rims where the ears turn from the light. Those rim pixels stay the same at a ten times tighter `error_bound` while the
-small differences elsewhere fall by two thirds, so they are single scattering's shadow lookup: a light draw near a
-cell's face consults that cell's points only. Each scene's render at 8 and at 3 threads is identical.
+column; 11 cells before, 12 after) come out identical. `skin-closeup.pov` (1 cell before, 4 after) differs in 2,887
+pixels, none by more than 2 levels (mean 0.013), and `skin_normals.pov` (3 cells before, 12 after) in 3,516, none by
+more than 2 (mean 0.016): the `error_bound` grouping at the cells' faces. Before single scattering's cached shadows were
+looked up in the reach-wide hierarchy (when they consulted the one cell holding the shadow ray's start) the lit rims
+where the ears turn from the light differed by up to 43 levels, 188 pixels by more than 3 in `skin_normals.pov` and
+59 in `skin-closeup.pov`. Each scene's render at 8 and at 3 threads is identical.
 
 ## Adaptive surface bounce nodes
 
