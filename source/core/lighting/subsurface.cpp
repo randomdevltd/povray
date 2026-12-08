@@ -960,6 +960,28 @@ std::shared_ptr<const std::vector<std::uint32_t>> SubsurfaceStore::ReadPlaces(co
     return entry->places;
 }
 
+std::shared_ptr<const SubsurfaceReadTree> SubsurfaceStore::ReadTree(const SubsurfaceCellKey& reach) const
+{
+    std::lock_guard<std::mutex> lock(readTreesMutex);
+    auto found = readTrees.find(reach);
+    return (found != readTrees.end()) ? found->second : nullptr;
+}
+
+std::shared_ptr<const SubsurfaceReadTree> SubsurfaceStore::KeepReadTree(const SubsurfaceCellKey& reach, std::shared_ptr<const SubsurfaceReadTree> tree)
+{
+    std::shared_ptr<const SubsurfaceReadTree> kept;
+    {
+        std::lock_guard<std::mutex> lock(readTreesMutex);
+        std::shared_ptr<const SubsurfaceReadTree>& slot = readTrees[reach];
+        if (!slot)
+            slot = std::move(tree);
+        kept = slot;
+    }
+    // counted once by whichever caller gets here first; a cap it passes stops the render
+    ChargeMap(kept.get(), kept->Bytes());
+    return kept;
+}
+
 void SubsurfaceStore::CheckCap() const
 {
     size_t needed;
@@ -1144,7 +1166,7 @@ double SubsurfaceSpacing(const double step[3], const Vector3d& normal)
     return (density > 0.0) ? sqrt(facing / density) : std::max(step[0], std::max(step[1], step[2]));
 }
 
-void SubsurfaceCell::BuildHierarchy()
+void BuildSubsurfaceHierarchy(std::vector<SubsurfacePoint>& points, std::vector<SubsurfaceNode>& nodes)
 {
     nodes.clear();
     if (!points.empty())
@@ -1152,6 +1174,11 @@ void SubsurfaceCell::BuildHierarchy()
         nodes.reserve(points.size());
         BuildSubsurfaceNode(points, nodes, 0, int(points.size()));
     }
+}
+
+void SubsurfaceCell::BuildHierarchy()
+{
+    BuildSubsurfaceHierarchy(points, nodes);
     size_t words = (nodes.size() + 31) / 32;
     read.reset(new std::atomic<std::uint32_t>[words]);
     for (size_t i = 0; i < words; i++)
