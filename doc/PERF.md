@@ -1482,6 +1482,84 @@ does the same until σ·τ passes 15, so this is not a case of its own. Against 
 at 2896; its disc integral is within 10⁻⁴ out to 2896, and
 its ratio through to the far face 2.6% low. It is left as it is.
 
+## Subsurface method 2's cloud cells
+
+A method 2 body on the surface map is built and lit in cells, cubes of the map's frame, the first time a shading point
+needs them. A shading point reads every point within the reach, the distance at which every channel of its material's
+diffusion profile has fallen to single-float precision of its value at the exit point (`OpenSubsurfaceCloud` in
+`source/core/render/trace.cpp`); a point beyond it could not change the sum.
+
+**What was wrong.** The lit cells were the map's cubes as wide as the reach. On a body of white material that diffuses far
+the reach is a large share of the body: the brick snowman's body (its own `domain_cells 131072`, a diffusion length of
+11.6 mm) has a reach of 84 mm and its body made 4 cells. A pixel needing any of its points waited for a quarter of the body
+to be built and lit. The threads that needed the cell took its lighting jobs, but the rest went on to new pixel blocks and
+only helped once no block was left.
+
+**The rule.** The reach is still the distance a shading point reads; only the unit the cloud is built and lit in changes.
+Lit cells are the map's cubes two levels finer than the reach's (a quarter of it on a side), no wider than a quarter of the
+map's frame (so no cell holds a large share of a body, whatever its material), at least 16 point spacings across (2⁴, so
+that a cell's points, at least about 256 on a face crossing it, outweigh its own costs: its key, its pin, its hierarchy's
+root), and never wider than the reach (`kCloudLitCellSplit`, `kCloudLitCellLevels`). There is no setting: the cell size
+follows the reach and `domain_cells`, as the reach did. The gather reads the cells within the reach's sphere about the
+exit point (a window of up to 9 cells along an axis, culled to the sphere), so light from beyond a cell is read from its
+neighbours, as it was from the reach-wide cube's neighbours.
+
+The points do not depend on the cells: each cell takes its points from the map's read of the reach-wide cube that holds it
+(the frame's own where the reach is wider than the frame), keeping those inside it, a point on a face going to the cell
+above it as the map's cubes take it. Each point is lit with the draws it took in the reach-wide cell (area-light shifts,
+area, surface and emitter light draws, buried-light paths): they are seeded by the reach-wide cube's key and the point's
+index among that read's points. The index needs every record of the read sorted into points and dropped ones (a record on
+a sheet, or inside the union where parts overlap); the first cell cut from a read does that once, as the reach-wide cell
+did, and shares it with the read's other cells (four bytes a record, counted with the surface maps). The map casts no
+more lines than before; a cell whose cube another cell has read finishes its casting at its first job. Two things can
+still move the image. Each cell builds its own hierarchy to sum distant points, so the groups `error_bound` merges stop
+at the cells' faces; and single scattering's shadow lookup compares the points of the one gathered cell holding the
+point, so with smaller cells other points vote on whether a cached shadow can be reused (on the snowman below the
+shadow rays came out the same).
+
+Bodies whose points read the radiosity cache or carry a buried volume light keep reach-wide cells: a point without a
+radiosity sample takes its cell's mean, and a buried light's nearest point is sought over the cells about the exit point,
+both of which a smaller cell would change.
+
+**Scheduling.** A shading point that needs several cells first builds those no thread has started, then takes the jobs of
+the ones others are building, and only then waits. Between pixel blocks every render thread takes offered cell jobs
+(lighting eight points at a time) before it takes a new block, so the points of a body are lit by every thread rather
+than by the threads that happen to need them. Radiosity cells are still not offered: a helper's radiosity lookup depends on
+its own trace state (pretrace or final), so another thread could light them differently. Every cell comes out the same
+whichever thread builds it.
+
+**Statistics.** Besides the lighting time, the render statistics give the thread-seconds cells took outside their shared
+jobs (taking their points from the map read, building their hierarchy) and the thread-seconds threads spent waiting on
+cells with none of their jobs left to take.
+
+**Measured** on the brick snowman (a union of 7,603 bricks, the body's own `domain_cells 131072`, its reach level 1:
+84 mm cubes), lit by panels above and below, a low sun and an emitting heart under its front, two cameras from one parse (a 300×400 orbit view and a 320×320
+heart close-up), 8 threads, the same scene copy and sampling, counted (`pcount`, user-space instructions over every
+thread):
+
+| | before | after |
+|---|---|---|
+| cloud cells (orbit view; heart view) | 6; 4 | 52; 50 |
+| points | 228,602 | 228,602 |
+| emitter draws, shadow rays, near-field draws | 92,350,656, 2,761,728, 28,768 | the same |
+| instructions, whole job | 14.28 T | 12.64 T (−11.5%) |
+| cycles, whole job | 11.98 T | 9.00 T (−24.9%) |
+| orbit view (where the cells are built): CPU-s | 1585 | 598 |
+
+Wall time on this shared machine is not comparable between the two runs (other renders ran beside them): the orbit
+view traced in 257 s before and 180 s after with fewer threads free; an earlier build of the change (the same cells,
+the draws seeded apart) traced it in 105 s at 6.4 busy threads, against 517 s for the base in a run beside a build. The
+instructions fall because a shading point reads only the cells within its reach's sphere, where it read the 27
+reach-wide cubes about it. The cell statistics give 11.4 thread-seconds outside the cells' shared jobs (taking points,
+sorting the reads, 52 hierarchies) and 5.5 waiting.
+
+The images: in the orbit view 4.5% of pixels differ, 70 by more than 3 levels of 255 (at most 13); in the heart
+close-up the mean difference is 0.48 levels and 3.4% of pixels differ by more than 3 (at most 27), lower right bricks a
+few levels darker. With the points and every draw the same, that is the `error_bound` grouping, which now stops at the
+cells' faces. At a five times tighter `error_bound` (0.02) the heart close-up's difference falls to a mean of 0.20
+levels with 0.11% of pixels over 3 (at most 7), and the orbit view's to 0.026 levels; changing the bound alone from 0.1
+to 0.02 moves the orbit view by as much (0.026 levels) as the cells do.
+
 ## Adaptive surface bounce nodes
 
 A passive surface `light { bounce }` stores, per order, the light arriving at nodes on its surface, not the light
