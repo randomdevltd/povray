@@ -9894,7 +9894,10 @@ double Trace::SubsurfaceTextureLength(const TEXTURE *texture, double eta, bool l
         colours.push_back(MathColour(1.0));
     else
         return 0.0;
-    const std::shared_ptr<const SubsurfaceBoundary> boundary = threadData->subsurfaceCache->Boundary(SubsurfaceBoundary::Quantise(eta));
+    // a thread with no shared cache (a scattering field's preparation asking for a body's bridge) builds its own table
+    const double quantised = SubsurfaceBoundary::Quantise(eta);
+    const std::shared_ptr<const SubsurfaceBoundary> boundary = (threadData->subsurfaceCache != nullptr) ?
+        threadData->subsurfaceCache->Boundary(quantised) : std::make_shared<const SubsurfaceBoundary>(quantised);
     double length = longest ? below : HUGE_VAL;
     for (const MathColour& colour : colours)
     {

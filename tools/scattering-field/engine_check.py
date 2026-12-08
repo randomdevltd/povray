@@ -592,6 +592,7 @@ def gap_pair_check(povray, work, pigment, translucency):
              "#ifndef (View) #declare View = 0; #end",
              "#ifndef (Bridge) #declare Bridge = 0; #end",
              "#ifndef (Solid) #declare Solid = 0; #end",
+             "#ifndef (Merge) #declare Merge = 0; #end",
              "global_settings { assumed_gamma 1 mm_per_unit 1 subsurface { method 2 } }",
              "background { rgb 0 }",
              # View 0 looks at the far slab's far (shaded) face, 1 at the lit one; both square on over the middle
@@ -600,11 +601,11 @@ def gap_pair_check(povray, work, pigment, translucency):
              "#declare Flesh = material { texture { pigment { rgb %g } finish { diffuse 1 ambient 0 emission 0 "
              "subsurface { translucency %g } } } interior { ior 1.5 } }" % (pigment, translucency),
              # the lit slab from z = 0 to w, the far one from -gap - w to -gap; Solid fills the joint
-             "union {",
+             "#if (Merge) merge { #else union { #end",
              "  box { <%g, %g, 0>, <%g, %g, %g> }" % (-width / 2, -width / 2, width / 2, width / 2, w),
              "  box { <%g, %g, %g>, <%g, %g, (Solid ? 0 : %g)> }" % (-width / 2, -width / 2, -gap - w, width / 2, width / 2, -gap),
              "  material { Flesh }",
-             "  #if (Bridge > 0) subsurface { bridge_gaps Bridge } #end",
+             "  #if (Bridge > 0) subsurface { bridge_gaps Bridge } #elseif (Bridge < 0) subsurface { bridge_gaps on } #end",
              "}",
              "#if (Field)",
              "scattering_field { \"pair\" domain { box { <%g, %g, %g>, <%g, %g, %g> } } resolution %g samples %d }" % (
@@ -614,19 +615,21 @@ def gap_pair_check(povray, work, pigment, translucency):
         f.write("\n".join(lines) + "\n")
     from PIL import Image
     faces, ledgers = {}, {}
-    cases = {"gapped": (0, 0, 0), "gapped+field": (1, 0, 0), "bridged": (0, 1, 0), "bridged+field": (1, 1, 0),
-             "solid": (0, 0, 1), "solid+field": (1, 0, 1)}
-    for case, (field, bridged, solid) in cases.items():
+    # (field, bridge: 0 none, 1 the width, -1 on, solid, merge)
+    cases = {"gapped": (0, 0, 0, 0), "gapped+field": (1, 0, 0, 0), "bridged": (0, 1, 0, 0), "bridged+field": (1, 1, 0, 0),
+             "solid": (0, 0, 1, 0), "solid+field": (1, 0, 1, 0), "merge bridged": (0, 1, 0, 1), "merge bridged+field": (1, 1, 0, 1),
+             "bridged on": (0, -1, 0, 0), "bridged on+field": (1, -1, 0, 0)}
+    for case, (field, bridged, solid, merge) in cases.items():
         for view in (0, 1):
-            name = "pair-%s-v%d" % (case.replace("+", "-"), view)
+            name = "pair-%s-v%d" % (case.replace("+", "-").replace(" ", "-"), view)
             for old in ("field-0.json", "field-0.bin", "field-0.ledger.json", "field-0.src", "field-0.phi", "field-0.q",
                         "field-0.probe", "field-0.exit", "field-0.walls"):
                 if os.path.exists(os.path.join(work, old)):
                     os.remove(os.path.join(work, old))
             log = subprocess.run(povray + ["+I" + pov, "+O" + name + ".png", "+W48", "+H48", "+PR", "-A", "-D", "-P", "+FN16",
                                            "Grayscale_Output=on", "File_Gamma=1.0", "Declare=Field=%d" % field,
-                                           "Declare=View=%d" % view, "Declare=Bridge=%g" % (bridge if bridged else 0),
-                                           "Declare=Solid=%d" % solid, "Scattering_Field_Dump=" + work],
+                                           "Declare=View=%d" % view, "Declare=Bridge=%g" % (bridge * bridged if bridged >= 0 else -1),
+                                           "Declare=Solid=%d" % solid, "Declare=Merge=%d" % merge, "Scattering_Field_Dump=" + work],
                                  capture_output=True, text=True, cwd=work)
             with open(os.path.join(work, name + ".log"), "w") as f:
                 f.write(log.stdout + log.stderr)
@@ -657,8 +660,12 @@ def gap_pair_check(povray, work, pigment, translucency):
     ok &= compare("field adds nothing to the bridged pair's far face", far("bridged+field"), far("bridged"), 0.01, report)
     ok &= compare("field adds nothing to the bridged pair's faces", g("bridged+field"), g("bridged"), 0.01, report)
     ok &= ledgers["bridged+field"]["carried"] == 0.0
+    # the same as a merge (its body is the merge, as its shading finds it) and with bridge_gaps on
+    for body in ("merge bridged", "bridged on"):
+        ok &= compare("field adds nothing to the %s pair's faces" % body, g(body + "+field"), g(body), 0.01, report)
+        ok &= ledgers[body + "+field"]["carried"] == 0.0
     # energy: no arrangement gives off more than the solid slab does by more than the lit face's noise
-    for case in ("gapped+field", "bridged", "bridged+field"):
+    for case in ("gapped+field", "bridged", "bridged+field", "merge bridged+field", "bridged on+field"):
         ok &= g(case) <= 1.03 * g("solid")
     report["ok"] = bool(ok)
     print(json.dumps(report, indent=1))

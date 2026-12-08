@@ -468,8 +468,10 @@ struct Tracer final
             Bridge();
     }
 
-    /// Whether any candidate's body bridges gaps; set once the candidates are known.
+    /// Whether any candidate's body bridges gaps, and the longest run along a line any bridge crosses; set once the
+    /// candidates are known.
     bool bridging = false;
+    double bridgeReach = 0.0;
 
     /// |cosine| between the face of a hit in the list and the line, 1 where the face gives no normal.
     double Cosine(std::size_t h, const Vector3d& d)
@@ -502,10 +504,12 @@ struct Tracer final
             if ((left.role != Role::Member) || (right.role != Role::Member) || (left.body == nullptr) || (left.body != right.body) ||
                 !(left.bridge > 0.0))
                 continue;
+            // no wider than the bridge crosses at any slant; past its reach at the steepest, never
             const double length = run.b - run.a;
             if (!(length <= SubsurfaceBridgeReach(0.0, left.bridge)))
                 continue;
-            if (!SubsurfaceBridgesRun(length, std::max(Cosine(run.face, direction), Cosine(runs[r + 1].face, direction)), left.bridge))
+            if (!(length <= left.bridge) && !SubsurfaceBridgesRun(length, Cosine(run.face, direction), left.bridge) &&
+                !SubsurfaceBridgesRun(length, Cosine(runs[r + 1].face, direction), left.bridge))
                 continue;
             run.state = State::Member;
             run.material = runs[r - 1].material;
@@ -755,6 +759,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
     // candidates: the main view's objects whose box centre lies inside the domain
     std::vector<Candidate> candidates;
     bool bridging = false;
+    double bridgeReach = 0.0;
     std::vector<Material> materials;
     std::map<std::tuple<int, long, long, long, long, long, long, long>, std::uint16_t> materialIndex;
     bool warnedColour = false;
@@ -903,13 +908,16 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         }
         candidate.material = found->second;
         candidate.role = kept.role;
-        if (candidate.role == Role::Member)
+        // a member's method 2 body, as its shading finds it (Trace::SubsurfaceObject): the union of subsurface members it is
+        // part of, else the placed CSG it lies in (a merge, or a union kept whole), else itself; only method 2 bridges gaps
+        if ((candidate.role == Role::Member) &&
+            (((finish->SubsurfaceMethod != 0) ? finish->SubsurfaceMethod : scene->subsurfaceMethod) == kSubsurfaceMethodPointCloud))
         {
-            // a member of a split union names its body; a lone object is its own
-            ObjectPtr body = (object->subsurfaceBody != nullptr) ? object->subsurfaceBody : object;
+            ObjectPtr body = (object->subsurfaceBody != nullptr) ? object->subsurfaceBody : leaf.placed;
             candidate.body = body;
             candidate.bridge = Shading(0).ScatteringFieldBridge(body);
             bridging = bridging || (candidate.bridge > 0.0);
+            bridgeReach = std::max(bridgeReach, SubsurfaceBridgeReach(0.0, candidate.bridge));
         }
         candidates.push_back(candidate);
         (candidate.role == Role::Member ? grid->members : grid->occluders)++;
@@ -1053,6 +1061,7 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
         {
             tracers[worker].reset(new Tracer(candidates, bins, Thread(worker)));
             tracers[worker]->bridging = bridging;
+            tracers[worker]->bridgeReach = bridgeReach;
         }
         Tracer& tracer = *tracers[worker];
         TraceThreadData* const thread = Thread(worker);
@@ -1095,8 +1104,17 @@ std::shared_ptr<ScatteringFieldGrid> Builder::Build(ScatteringFieldSettings& fie
                         }
                     if (firstRun == nullptr)
                         break;
-                    const bool widenA = firstRun->openA && (w0 > d0);
-                    const bool widenB = lastRun->openB && (w1 < d1);
+                    // a member over the voxel that ends against air open to the window's end may be followed by a gap its
+                    // body bridges: the window widens until that air closes, so the member's chord is whole
+                    const std::vector<Run>& seen = tracer.runs;
+                    const bool gapA = tracer.bridging && (firstRun != &seen.front()) && (firstRun->state == State::Member) &&
+                                      (firstRun[-1].state == State::Air) && firstRun[-1].openA &&
+                                      (firstRun[-1].b - firstRun[-1].a < tracer.bridgeReach);
+                    const bool gapB = tracer.bridging && (lastRun != &seen.back()) && (lastRun->state == State::Member) &&
+                                      (lastRun[1].state == State::Air) && lastRun[1].openB &&
+                                      (lastRun[1].b - lastRun[1].a < tracer.bridgeReach);
+                    const bool widenA = (firstRun->openA || gapA) && (w0 > d0);
+                    const bool widenB = (lastRun->openB || gapB) && (w1 < d1);
                     if (!widenA && !widenB)
                         break;
                     if (widenA)
