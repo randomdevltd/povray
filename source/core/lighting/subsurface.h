@@ -392,10 +392,9 @@ class SubsurfaceStore final
         std::shared_ptr<const std::vector<std::uint32_t>> ReadPlaces(const SubsurfaceCellKey& read,
                                                                      const std::function<std::vector<std::uint32_t>()>& compute);
         /// The hierarchy of a reach-wide cube's read, under the key of the cell the cube was before it was cut (with its lit
-        /// cells' other fields), if one is kept; Keep keeps the first given for a key, counting its bytes with the surface
-        /// maps, and returns the one kept. Every thread makes the same one, so whichever is kept, the image is the same.
-        std::shared_ptr<const SubsurfaceReadTree> ReadTree(const SubsurfaceCellKey& reach) const;
-        std::shared_ptr<const SubsurfaceReadTree> KeepReadTree(const SubsurfaceCellKey& reach, std::shared_ptr<const SubsurfaceReadTree> tree);
+        /// cells' other fields): made once by the first caller (the others wait for it; an exception lets the next try) and
+        /// counted with the surface maps. A fresh photon shooting drops those that read photons.
+        std::shared_ptr<const SubsurfaceReadTree> ReadTree(const SubsurfaceCellKey& reach, const std::function<std::shared_ptr<const SubsurfaceReadTree>()>& build);
         std::shared_ptr<const float> Layer(const SubsurfaceBoundary& boundary, int step, int k);
         std::shared_ptr<const SubsurfaceBoundary> Boundary(double eta);
         /// Counts the clouds against a memory budget, spilling ready cells beyond it; a null budget leaves them in memory.
@@ -440,8 +439,13 @@ class SubsurfaceStore final
         };
         std::unordered_map<SubsurfaceCellKey, std::shared_ptr<ReadPlacesEntry>, SubsurfaceCellKeyHash> readPlaces;
         std::mutex readPlacesMutex;
-        std::unordered_map<SubsurfaceCellKey, std::shared_ptr<const SubsurfaceReadTree>, SubsurfaceCellKeyHash> readTrees;
-        mutable std::mutex readTreesMutex;
+        struct ReadTreeEntry final
+        {
+            std::once_flag once;
+            std::shared_ptr<const SubsurfaceReadTree> tree;
+        };
+        std::unordered_map<SubsurfaceCellKey, std::shared_ptr<ReadTreeEntry>, SubsurfaceCellKeyHash> readTrees;
+        std::mutex readTreesMutex;
         size_t cap, charged = 0, staged = 0, peak = 0, refused = 0;
         double progress = 0.0, refusedAt = 0.0;
         std::unordered_map<const void*, size_t> mapBytes; ///< what each map read by the clouds held when last counted
@@ -500,10 +504,9 @@ class SubsurfaceCache final
         {
             return store->ReadPlaces(read, compute);
         }
-        std::shared_ptr<const SubsurfaceReadTree> ReadTree(const SubsurfaceCellKey& reach) const { return store->ReadTree(reach); }
-        std::shared_ptr<const SubsurfaceReadTree> KeepReadTree(const SubsurfaceCellKey& reach, std::shared_ptr<const SubsurfaceReadTree> tree)
+        std::shared_ptr<const SubsurfaceReadTree> ReadTree(const SubsurfaceCellKey& reach, const std::function<std::shared_ptr<const SubsurfaceReadTree>()>& build)
         {
-            return store->KeepReadTree(reach, std::move(tree));
+            return store->ReadTree(reach, build);
         }
         /// The camera that cells space their points for: the first of the view's threads to set it, so every thread builds
         /// alike; id names its spacing in the keys of cells off the surface map, 0 while it is unset.
