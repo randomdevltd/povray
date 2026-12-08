@@ -8806,6 +8806,9 @@ static const double kCloudFinest = 1.0 / 1024.0;
 static const double kCloudOblique = 1.0 / 4.0;
 // Lines across an object's longest side at least, so that one small beside a long diffusion reach is not left a few points.
 static const double kCloudObjectLines = 32.0;
+// On the map: lit cells are this many levels finer than the reach, and at least 2^kCloudLitCellLevels point spacings across.
+static const int kCloudLitCellSplit = 2;
+static const int kCloudLitCellLevels = 4;
 
 // A cell's step between points on surfaces facing each axis, and the rule that set the finest; floored when the finest
 // floor overrode a step capped by depth.
@@ -8856,6 +8859,44 @@ void Trace::SubsurfaceCellSteps(const SubsurfaceCloud& cloud, const SubsurfaceCe
     }
 }
 
+// The map cube a lit cell takes its points from: the one at the read level holding it, or its own where that is coarser.
+static surface_map::Coords CloudReadCube(int litLevel, int readLevel, const SubsurfaceCellKey& key);
+
+// The key that seeds a map cell's draws: that of the cube as wide as the reach holding it, so that a point's draws, seeded
+// by this key and the point's place in its read (SubsurfaceCell::MapRef::draw), do not depend on how the cubes are cut
+// into cells.
+static SubsurfaceCellKey CloudDrawKey(int litLevel, int reachLevel, SubsurfaceCellKey key)
+{
+    const int shift = litLevel - reachLevel;
+    if (shift > 0)
+    {
+        // a reach wider than the frame by far: its cube is the frame's, at 0
+        key.x = (shift < 62) ? (key.x >> shift) : 0;
+        key.y = (shift < 62) ? (key.y >> shift) : 0;
+        key.z = (shift < 62) ? (key.z >> shift) : 0;
+        key.sizeLevel += shift;
+    }
+    return key;
+}
+
+static surface_map::Coords CloudReadCube(int litLevel, int readLevel, const SubsurfaceCellKey& key)
+{
+    const int shift = litLevel - readLevel;
+    if (shift <= 0)
+        return {key.x, key.y, key.z};
+    return {key.x >> shift, key.y >> shift, key.z >> shift};
+}
+
+// Adds the thread time from its start to a statistic when it goes, for the cells' build and wait times.
+struct CloudClock final
+{
+    RenderStatistics& stats;
+    IntStatsIndex index;
+    std::chrono::steady_clock::time_point started;
+    CloudClock(RenderStatistics& s, IntStatsIndex i) : stats(s), index(i), started(std::chrono::steady_clock::now()) {}
+    ~CloudClock() { stats[index] += static_cast<POV_ULONG>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count()); }
+};
+
 // Points on the object inside one cell, where lines along the axes cross it, each lit by every light. The caller builds
 // it; other threads that need it meanwhile help with its jobs.
 void Trace::BuildSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell)
@@ -8874,10 +8915,10 @@ void Trace::BuildSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceCe
             std::lock_guard<std::mutex> lock(cell.mutex);
             if (cloud.map != nullptr)
             {
-                // On the map the first stage reads the lit cube at the points' level; each job joins its bundles of lines. A
+                // On the map the first stage reads the cell's read cube at the points' level; each job joins its bundles of lines. A
                 // record for each line through the cube's sphere at the points' spacing (2 pi r^2 / E^2, r = sqrt(3)/2 side)
                 // counts against a memory cap.
-                const double lines = std::ceil(1.5 * M_PI * std::ldexp(1.0, 2 * (key.depthLevel - cloud.litLevel)));
+                const double lines = std::ceil(1.5 * M_PI * std::ldexp(1.0, 2 * (key.depthLevel - cloud.readLevel)));
                 const double bundles = std::ceil(lines / surface_map::kBundle);
                 const double bytes = lines * sizeof(surface_map::Record);
                 cell.failed = !threadData->subsurfaceCache->CellFits(bytes < double(std::numeric_limits<size_t>::max()) ? size_t(bytes) : std::numeric_limits<size_t>::max());
@@ -8910,6 +8951,7 @@ void Trace::BuildSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceCe
         }
         cell.changed.notify_all();
         WorkOnSubsurfaceCell(cloud, key, cell, true);
+        std::unique_ptr<CloudClock> serial(new CloudClock(threadData->Stats(), Subsurface_Cloud_Serial_Nanoseconds));
         if ((cloud.map != nullptr) && !cell.failed)
             TakeMapPoints(cloud, key, cell);
         threadData->subsurfaceCache->CheckCap();
@@ -8978,7 +9020,9 @@ void Trace::BuildSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceCe
                 cell.next = cell.done = 0;
             }
             cell.changed.notify_all();
+            serial.reset();
             WorkOnSubsurfaceCell(cloud, key, cell, true);
+            serial.reset(new CloudClock(threadData->Stats(), Subsurface_Cloud_Serial_Nanoseconds));
             usable = !cell.failed;
             std::vector<float>().swap(cell.taps);
             std::vector<size_t>().swap(cell.tapStart);
@@ -9019,6 +9063,7 @@ void Trace::FinishSubsurfaceCell(SubsurfaceCell& cell, bool usable)
                 cell.Release();
         }
         cell.usable = usable;
+        cell.empty = usable && cell.nodes.empty();
         cell.stage = SubsurfaceCell::kReady;
         if (!usable)
             threadData->subsurfaceCache->Refund(cell);
@@ -9081,7 +9126,7 @@ bool Trace::WorkOnSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceC
             {
                 CellQuality quality(qualityFlags);
                 if (!cell.failed && (stage == SubsurfaceCell::kCasting) && (cloud.map != nullptr))
-                    (*cloud.map)->Read(cloud.litLevel, {key.x, key.y, key.z}, key.depthLevel, threadData);
+                    (*cloud.map)->Read(cloud.readLevel, CloudReadCube(cloud.litLevel, cloud.readLevel, key), key.depthLevel, threadData);
                 else if (!cell.failed && (stage == SubsurfaceCell::kCasting))
                     CastSubsurfaceLines(cloud, key, cell, job, jobTicket);
                 else if (!cell.failed)
@@ -9097,12 +9142,20 @@ bool Trace::WorkOnSubsurfaceCell(const SubsurfaceCloud& cloud, const SubsurfaceC
                 throw;
             }
             lock.lock();
+            // a map read that returned has every chunk of the cube published, so the stage's other jobs have nothing left: a
+            // cell whose cube an earlier cell read finishes the stage at its first job
+            if ((stage == SubsurfaceCell::kCasting) && (cloud.map != nullptr) && (cell.stage == SubsurfaceCell::kCasting))
+            {
+                cell.done += cell.jobs - cell.next;
+                cell.next = cell.jobs;
+            }
             if (++cell.done == cell.jobs)
                 cell.changed.notify_all();
         }
         else if ((builder && (cell.done == cell.jobs)) || idle)
             return ran;
-        else if (cell.changed.wait_for(lock, std::chrono::milliseconds(50)) == std::cv_status::timeout)
+        else if ([&]() { CloudClock waiting(threadData->Stats(), Subsurface_Cloud_Wait_Nanoseconds);
+                         return cell.changed.wait_for(lock, std::chrono::milliseconds(50)); }() == std::cv_status::timeout)
         {
             lock.unlock();
             cooperate();
@@ -9266,40 +9319,112 @@ static size_t SurfaceMapBytes(const M& map, long)
     return chunks * sizeof(surface_map::Map::Chunk) + found * (sizeof(surface_map::Record) + sizeof(std::uint32_t));
 }
 
-// The map's points in the lit cube, in record order, each standing for its region's area per line on this copy. Only the
-// record's place is kept; its hit is rebuilt when the point is lit.
+// The lit cell of a cube's map read that a point of the read lies in: the cell above it on a face, as the map's cubes take
+// it, and the cube's nearest where the read's rounding puts it just past the cube, so that each point of the read has one.
+static void CloudSplitCell(const Vector3d& origin, double size, int shift, const surface_map::Coords& cube, const Vector3d& q, std::int64_t cell[3])
+{
+    const std::int64_t across = std::int64_t(1) << shift;
+    for (int a = 0; a < 3; a++)
+    {
+        const double at = floor((q[a] - origin[a]) / size);
+        const std::int64_t lo = cube[a] * across, hi = lo + across - 1;
+        cell[a] = (at < double(lo)) ? lo : (at > double(hi)) ? hi : std::int64_t(at);
+    }
+}
+
+// Whether a map record makes a point (its place among its read's points, kept), or why not: on a part with no inside (a
+// sheet, or a mesh without an inside_vector), which has nothing for light to diffuse through, or inside the body.
+std::uint32_t Trace::MapRecordPlace(const SubsurfaceCloud& cloud, std::uint32_t leafIndex, const Vector3d& position, const Vector3d& normal, std::uint32_t kept)
+{
+    ConstObjectPtr leaf = cloud.object->Surface_Leaf(leafIndex);
+    const Mesh *mesh = dynamic_cast<const Mesh*>(leaf);
+    if ((cloud.parts->sheets.count(leaf) != 0) || ((mesh != nullptr) && !mesh->has_inside_vector))
+        return kSubsurfaceSheetPlace;
+    if (!MapPointOnSurface(cloud.object, *cloud.map, leaf, position, normal))
+        return kSubsurfaceInsidePlace;
+    return kept;
+}
+
+// A point's draws are seeded by its place among the points of the read (SubsurfaceCell::MapRef::draw), the index it had
+// when the read's cube was one cell. A cell cut from the cube takes its points' places from the whole read's, which the
+// first of its cells to need them makes and shares with the others.
+std::shared_ptr<const std::vector<std::uint32_t>> Trace::MapReadPlaces(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, const void *points)
+{
+    const surface_map::Map::Points& read = *static_cast<const surface_map::Map::Points*>(points);
+    const surface_map::Coords cube = CloudReadCube(cloud.litLevel, cloud.readLevel, key);
+    SubsurfaceCellKey readKey{};
+    readKey.object = key.object;
+    readKey.sizeLevel = cloud.readLevel;
+    readKey.x = cube[X];
+    readKey.y = cube[Y];
+    readKey.z = cube[Z];
+    readKey.depthLevel = key.depthLevel;
+    return threadData->subsurfaceCache->ReadPlaces(readKey, [&]()
+    {
+        std::vector<std::uint32_t> all;
+        std::uint32_t kept = 0;
+        for (const surface_map::Map::Part& part : read.parts)
+            for (const surface_map::Map::Chunk *chunk : part.chunks)
+                for (const surface_map::Record& record : chunk->records)
+                {
+                    all.push_back(MapRecordPlace(cloud, record.leaf, cloud.map->Position(part, record), cloud.map->Normal(record), kept));
+                    if (all.back() == kept)
+                        kept++;
+                }
+        return all;
+    });
+}
+
+// The map's points in the lit cell, in record order, each standing for its region's area per line on this copy: those of
+// the read cube lying in the cell (CloudSplitCell). Only the record's place is kept; its hit is rebuilt when the point is lit.
 void Trace::TakeMapPoints(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell)
 {
     const double mm = sceneData->mmPerUnit;
     cell.rows.assign(1, std::vector<SubsurfacePoint>());
     std::vector<SubsurfacePoint>& row = cell.rows[0];
-    auto read = std::make_shared<const surface_map::Map::Points>((*cloud.map)->Read(cloud.litLevel, {key.x, key.y, key.z}, key.depthLevel, threadData));
+    auto read = std::make_shared<const surface_map::Map::Points>((*cloud.map)->Read(cloud.readLevel, CloudReadCube(cloud.litLevel, cloud.readLevel, key), key.depthLevel, threadData));
+    const int shift = cloud.litLevel - cloud.readLevel;
+    const surface_map::Coords cube = CloudReadCube(cloud.litLevel, cloud.readLevel, key);
+    const auto inCell = [&](const Vector3d& q)
+    {
+        if (shift <= 0)
+            return true;
+        std::int64_t at[3];
+        CloudSplitCell(cloud.origin, cloud.size, shift, cube, q, at);
+        return (at[X] == key.x) && (at[Y] == key.y) && (at[Z] == key.z);
+    };
+    std::shared_ptr<const std::vector<std::uint32_t>> places;
+    if (shift > 0)
+        places = MapReadPlaces(cloud, key, read.get());
+    std::uint32_t ordinal = 0;
     for (std::uint32_t p = 0; p < read->parts.size(); p++)
     {
         const surface_map::Map::Part& part = read->parts[p];
         for (std::uint32_t c = 0; c < part.chunks.size(); c++)
         {
             const surface_map::Map::Chunk *chunk = part.chunks[c];
-            for (std::uint32_t i = 0; i < chunk->records.size(); i++)
+            for (std::uint32_t i = 0; i < chunk->records.size(); i++, ordinal++)
             {
                 const surface_map::Record& record = chunk->records[i];
-                // the record's leaf on this copy; a part with no inside (a sheet, or a mesh without an inside_vector) has nothing
-                // for light to diffuse through
-                ConstObjectPtr leaf = cloud.object->Surface_Leaf(record.leaf);
-                const Mesh *mesh = dynamic_cast<const Mesh*>(leaf);
-                if ((cloud.parts->sheets.count(leaf) != 0) || ((mesh != nullptr) && !mesh->has_inside_vector))
+                if (!inCell(surface_map::Map::Position(part, record)))
+                    continue;
+                const std::uint32_t draw = places ? (*places)[ordinal] :
+                                           MapRecordPlace(cloud, record.leaf, cloud.map->Position(part, record), cloud.map->Normal(record), std::uint32_t(row.size()));
+                if (draw == kSubsurfaceSheetPlace)
                 {
                     threadData->Stats()[Subsurface_Cloud_Dropped_Sheet]++;
                     continue;
                 }
-                SubsurfacePoint point;
-                point.position = cloud.map->Position(part, record);
-                const Vector3d normal = cloud.map->Normal(record);
-                if (!MapPointOnSurface(cloud.object, *cloud.map, leaf, point.position, normal))
+                if (draw == kSubsurfaceInsidePlace)
                 {
                     threadData->Stats()[Subsurface_Cloud_Dropped_Inside]++;
                     continue;
                 }
+                // the record's leaf on this copy
+                ConstObjectPtr leaf = cloud.object->Surface_Leaf(record.leaf);
+                SubsurfacePoint point;
+                point.position = cloud.map->Position(part, record);
+                const Vector3d normal = cloud.map->Normal(record);
                 for (int k = 0; k < 3; k++)
                 {
                     point.normal[k] = float(normal[k]);
@@ -9312,7 +9437,7 @@ void Trace::TakeMapPoints(const SubsurfaceCloud& cloud, const SubsurfaceCellKey&
                 point.axis = 0;
                 point.taps = 0;
                 row.push_back(point);
-                cell.mapRefs.push_back({p, c, i});
+                cell.mapRefs.push_back({p, c, i, draw});
             }
         }
     }
@@ -9372,7 +9497,9 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
     } clock{threadData->Stats(), started};
     int stride = cell.lights * MathColour::channels;
     int first = job * kCloudLightBatch, last = min(int(cell.points.size()), first + kCloudLightBatch);
-    SubsurfacePhotonReceiver receiverState(threadData->litObjectIgnoresPhotons, cloud.object, cloud.photons);
+    // a point's shadows read the photon targets as its own part receives them, whichever worker lights it and whatever
+    // receiver that worker shaded last, so the flag is set for each point whether or not the cloud gathers photons
+    SubsurfacePhotonReceiver receiverState(threadData->litObjectIgnoresPhotons, cloud.object, true);
     PhotonGatherer *gatherer = nullptr;
     if (key.photons)
     {
@@ -9385,16 +9512,19 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
     if (!cell.mapRefs.empty())
         RebuildMapHits(cloud, cell, first, last, hits);
     ssltEntryFlesh.clear();
+    const SubsurfaceCellKey drawKey = cell.mapRefs.empty() ? key : CloudDrawKey(cloud.litLevel, key.reachLevel, key);
     for (int k = first; k < last; k++)
     {
         // A point's area shift is drawn where its run's splitmix sequence puts it, whichever job lights it.
-        uint64_t state = CloudSeed(key, 1, k / kCloudShiftRun) + uint64_t(2 * (k % kCloudShiftRun)) * 0x9E3779B97F4A7C15ull;
+        const int draw = cell.mapRefs.empty() ? k : int(cell.mapRefs[k].draw);
+        uint64_t state = CloudSeed(drawKey, 1, draw / kCloudShiftRun) + uint64_t(2 * (draw % kCloudShiftRun)) * 0x9E3779B97F4A7C15ull;
         SubsurfacePoint& point = cell.points[k];
         Vector3d normal(point.normal[0], point.normal[1], point.normal[2]);
         Vector3d shading(point.irradiance[0], point.irradiance[1], point.irradiance[2]);
         Vector2d areaShift(CloudRandom(state), CloudRandom(state));
         const std::vector<char>& uses = cloud.parts->sets[min(size_t(point.id / 2), cloud.parts->sets.size() - 1)];
         bool collects = (point.id % 2 != 0);
+        threadData->litObjectIgnoresPhotons = !collects;
         // the layer whose flesh the light entering here looks up is the point's own part's, whichever part is shaded
         const TEXTURE *layer = cell.layers.empty() ? nullptr : static_cast<const TEXTURE*>(cell.layers[k]);
         std::vector<Vector3d>& taps = ssltScratchTaps;
@@ -9432,7 +9562,7 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
                 SubsurfaceEntryTaps(in, (dot(shading, normal) < 0.0) ? -shading : shading, sqrt(point.area) / sceneData->mmPerUnit, ticket, taps);
         }
         MathColour irradiance = ComputeSubsurfaceIrradiance(point.position, shading, cloud.lights, kCloudAreaPoints, &areaShift,
-                                                            cell.visibility.data() + k * stride, ticket, CloudSeed(key, 2, k), normal, cloud.object, cloud.object, point.tolerance, uses.data(),
+                                                            cell.visibility.data() + k * stride, ticket, CloudSeed(drawKey, 2, draw), normal, cloud.object, cloud.object, point.tolerance, uses.data(),
                                                             taps.empty() ? nullptr : taps.data(), nullptr, taps.size(), key.lightSamples);
         MathColour photonEntry;
         if (gatherer && collects)
@@ -9483,7 +9613,7 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
                 cell.photonEntry[k * MathColour::channels + j] = photonEntry[j];
         }
         if (!cell.internal.empty())
-            LightCloudInternal(cloud, key, cell, k, hits[k - first], normal, uses, ticket);
+            LightCloudInternal(cloud, drawKey, cell, k, draw, hits[k - first], normal, uses, ticket);
         point.id = k;
         MathColour ambient;
         if (key.radiosity && radiosity.LookupPretraceAmbient(point.position, normal, ambient, ticket.preparedSetId))
@@ -9493,7 +9623,7 @@ void Trace::LightSubsurfacePoints(const SubsurfaceCloud& cloud, const Subsurface
 }
 
 // A cloud point's buried lights: those of its own part, by the paths a receiver of them draws; see doc/PERF.md.
-void Trace::LightCloudInternal(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell, int k, const Intersection& hit,
+void Trace::LightCloudInternal(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell, int k, int draw, const Intersection& hit,
                                const Vector3d& outward, const std::vector<char>& uses, TraceTicket& ticket)
 {
     std::vector<const LightSource*>& own = ssltScratchInternalLights;
@@ -9504,7 +9634,7 @@ void Trace::LightCloudInternal(const SubsurfaceCloud& cloud, const SubsurfaceCel
     MathColour internal, slope;
     std::uint64_t cls = 0;
     const auto started = std::chrono::steady_clock::now();
-    const bool carried = CloudInternalRadiance(hit, outward, own, DeriveKey(CloudSeed(key, 2, k), kDrawPretrace, 0), ticket, internal, slope, cls);
+    const bool carried = CloudInternalRadiance(hit, outward, own, DeriveKey(CloudSeed(key, 2, draw), kDrawPretrace, 0), ticket, internal, slope, cls);
     threadData->Stats()[Subsurface_Cloud_Internal_Nanoseconds] +=
         static_cast<POV_ULONG>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
     threadData->Stats()[Subsurface_Cloud_Internal_Points]++;
@@ -10114,24 +10244,38 @@ bool Trace::OpenSubsurfaceCloud(const Intersection& out, const Ray& eye, const S
         cloud.depthLevel = cloud.parts->depthLevel;
         cloud.spacing = cloud.parts->spacing;
         cloud.unserved = kUnservedReach;
-        // The lit cell is the map's cube at the finest level, from the points' up, at whose side every channel's profile has
-        // fallen to float precision of its value at the exit point; its side is the reach.
+        // The reach is the side of the map's cube at the finest level, from the points' up, at which every channel's
+        // profile has fallen to single-float precision of its value at the exit point: a gather reads every point within it,
+        // and a point beyond could not change a float sum.
         const double fraction = double(std::numeric_limits<float>::epsilon());
         const PreciseMathColour peak = profile.Rd(0.0);
-        for (cloud.litLevel = cloud.depthLevel; ; cloud.litLevel--)
+        int reachLevel = cloud.depthLevel;
+        for (; ; reachLevel--)
         {
-            const PreciseMathColour rd = profile.Rd(Sqr((*cloud.map)->Spacing(cloud.litLevel) * cloud.map->Squeeze() * mm));
+            const PreciseMathColour rd = profile.Rd(Sqr((*cloud.map)->Spacing(reachLevel) * cloud.map->Squeeze() * mm));
             bool within = true;
             for (int j = 0; j < MathColour::channels; j++)
                 within = within && !(rd[j] > fraction * peak[j]);
             if (within)
                 break;
         }
-        cloud.size = (*cloud.map)->Spacing(cloud.litLevel);
-        cloud.origin = (*cloud.map)->Origin();
-        cloud.reach = cloud.size * cloud.map->Squeeze() * mm;
+        cloud.reach = (*cloud.map)->Spacing(reachLevel) * cloud.map->Squeeze() * mm;
         if (!std::isfinite(cloud.reach))
             return false;
+        // The points are those of the map's cube at the reach's level (the frame's own where the reach is wider), so they do
+        // not depend on how the cubes are cut into cells. The lit cells, the units the cloud is built and lit in, are cubes a
+        // quarter of the reach (two levels finer), so a pixel waits only for the cells about its reach and threads build and
+        // light many cells side by side; and no wider than a quarter of the map's frame, so no cell holds a large share of a
+        // body. They stay 2^kCloudLitCellLevels (16) point spacings across at least, so that a cell's points outweigh its own
+        // costs, and never wider than the reach. Cells whose points read the radiosity cache or carry buried lights keep the
+        // reach's cubes: a point without radiosity takes its cell's mean, and a buried light's nearest point is sought over
+        // the cells about the exit point.
+        cloud.readLevel = max(reachLevel, 0);
+        cloud.reachLevel = reachLevel;
+        cloud.litLevel = (cloud.radiosity || cloud.parts->buried) ? reachLevel :
+                         max(reachLevel, min(max(reachLevel + kCloudLitCellSplit, kCloudLitCellSplit), cloud.depthLevel - kCloudLitCellLevels));
+        cloud.size = (*cloud.map)->Spacing(cloud.litLevel);
+        cloud.origin = (*cloud.map)->Origin();
         cloud.sizeLevel = ilogb(cloud.size);
         cloud.footprint = 0.0;
         cloud.local = false;
@@ -10235,7 +10379,116 @@ bool Trace::OpenSubsurfaceCloud(const Intersection& out, const Ray& eye, const S
     }
 }
 
-// The cells of the cloud that a sphere touches, built as needed; the radius is at most a cell's side.
+// The key of the cloud's cell at (x, y, z), at its lit cells' size.
+SubsurfaceCellKey Trace::SubsurfaceCloudCellKey(const SubsurfaceCloud& cloud, std::int64_t x, std::int64_t y, std::int64_t z) const
+{
+    SubsurfaceCellKey key = { cloud.object, cloud.sizeLevel, x, y, z, cloud.photons,
+                              cloud.radiosity, cloud.preparedSetId, cloud.depthLevel, cloud.flesh->finish->LightSamples, qualityFlags.normals };
+    key.lights = cloud.parts->lightsKey;
+    key.reachLevel = cloud.map ? cloud.reachLevel : 0;
+    // what of the view the cell depends on: the camera off the map, the radiosity cache, the photon maps
+    key.camera = cloud.map ? 0 : ssltCameraId;
+    key.view = cloud.radiosity ? threadData->subsurfaceCache->View() : 0;
+    key.photonShot = cloud.photons ? threadData->subsurfaceCache->PhotonShot() : 0;
+    return key;
+}
+
+// The cubes of side size that a sphere (on the map in its frame) can find the object's points in, along each axis; false if
+// their indices are out of range. On the map, level is the cubes' level: its points lie in its frame, 2^level cubes along
+// an axis, and one cube either side takes a point on a face.
+bool Trace::SubsurfaceCellWindow(const SubsurfaceCloud& cloud, const Vector3d& at, double radius, double size, int level, double lo[3], double hi[3]) const
+{
+    const BoundingBox& box = cloud.map ? (*cloud.map)->Object()->BBox : cloud.object->BBox;
+    for (int a = 0; a < 3; a++)
+    {
+        lo[a] = floor((at[a] - radius - cloud.origin[a]) / size);
+        hi[a] = floor((at[a] + radius - cloud.origin[a]) / size);
+        if (box.size[a] < BOUND_HUGE / 4)
+        {
+            // the cells that can hold the object's points, its float bounds widened by their rounding
+            const double lower = box.lowerLeft[a] - cloud.origin[a], upper = box.lowerLeft[a] + box.size[a] - cloud.origin[a];
+            lo[a] = max(lo[a], CloudCellIndex(lower - 4.0 * std::numeric_limits<float>::epsilon() * (fabs(lower) + size), size));
+            hi[a] = min(hi[a], CloudCellIndex(upper + 4.0 * std::numeric_limits<float>::epsilon() * (fabs(upper) + size), size));
+        }
+        if (cloud.map && (level >= 0))
+        {
+            lo[a] = max(lo[a], -1.0);
+            hi[a] = min(hi[a], ldexp(1.0, level));
+        }
+        if (!(fabs(lo[a]) < 9e15) || !(fabs(hi[a]) < 9e15))
+            return false;
+    }
+    return true;
+}
+
+// Builds the cells no thread has started, then waits on those other threads are building, taking their jobs meanwhile, so
+// threads needing the same cells build different ones side by side. Every cell comes out the same whoever builds it.
+void Trace::ReadySubsurfaceCells(const SubsurfaceCloud& cloud, std::vector<SubsurfaceGatheredCell>& gathered)
+{
+    for (SubsurfaceGatheredCell& entry : gathered)
+    {
+        if (*entry.known != nullptr)
+            continue;
+        bool build;
+        std::shared_ptr<SubsurfaceCell> cell = threadData->subsurfaceCache->Acquire(entry.key, build);
+        if (!build)
+        {
+            entry.building = cell;
+            continue;
+        }
+        struct Withdrawal final
+        {
+            SubsurfaceCache *cache;
+            const SubsurfaceCell *cell;
+            ~Withdrawal() { if (cache != nullptr) cache->Withdraw(cell); }
+        } withdrawal = { nullptr, cell.get() };
+        // a radiosity cell's jobs read state of the builder's own, so only the others are offered
+        if (!entry.key.radiosity)
+        {
+            // the cell is this thread's to build from here: one that cannot be offered ends unusable, so no waiter hangs on it
+            try
+            {
+                std::vector<int> slots;
+                for (const LightSource *light : cloud.lights)
+                {
+                    auto own = std::find(threadData->lightSources.begin(), threadData->lightSources.end(), light);
+                    slots.push_back((own != threadData->lightSources.end()) ? int(own - threadData->lightSources.begin()) : -1);
+                }
+                auto shared = std::make_shared<const SubsurfaceCloud>(cloud);
+                const SubsurfaceCellKey key = entry.key;
+                threadData->subsurfaceCache->Offer(cell.get(), [shared, slots, key, cell](Trace& helper)
+                {
+                    return helper.HelpSubsurfaceCell(*shared, slots, key, *cell);
+                });
+                withdrawal.cache = threadData->subsurfaceCache.get();
+            }
+            catch (...)
+            {
+                FinishSubsurfaceCell(*cell, false);
+                throw;
+            }
+        }
+        BuildSubsurfaceCell(cloud, entry.key, *cell);
+        *entry.known = cell.get();
+    }
+    for (SubsurfaceGatheredCell& entry : gathered)
+        if (entry.building)
+        {
+            WorkOnSubsurfaceCell(cloud, entry.key, *entry.building, false);
+            *entry.known = entry.building.get();
+            entry.building.reset();
+        }
+    for (const SubsurfaceGatheredCell& entry : gathered)
+        // A cell is unusable only when its build threw, which stops the render.
+        if (!(*entry.known)->usable)
+        {
+            threadData->subsurfaceCache->CheckCap();
+            throw POV_EXCEPTION_STRING("A subsurface point cloud cell could not be built.");
+        }
+}
+
+// The cells of the cloud that a sphere touches, built as needed: off the map the radius is at most a cell's side and the
+// cube about the sphere is gathered; on the map the sphere spans a few cells along an axis and those it misses are left.
 bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre, double radius)
 {
     cloud.cells.clear();
@@ -10246,77 +10499,42 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
     cloud.pinMark = ssltPins.size();
     CacheBudget *budget = threadData->subsurfaceCache->Budget();
     // on the map, cells are cubes of its frame: the sphere taken there, its radius by the copy's least stretch
-    const BoundingBox& box = cloud.map ? (*cloud.map)->Object()->BBox : cloud.object->BBox;
     const Vector3d at = cloud.map ? cloud.map->ToMap(centre) : centre;
     if (cloud.map)
         radius /= cloud.map->Squeeze();
+    cloud.gatherAt = at;
+    cloud.gatherRadius = radius;
     double lo[3], hi[3];
-    for (int a = 0; a < 3; a++)
-    {
-        lo[a] = floor((at[a] - radius - cloud.origin[a]) / cloud.size);
-        hi[a] = floor((at[a] + radius - cloud.origin[a]) / cloud.size);
-        if (box.size[a] < BOUND_HUGE / 4)
-        {
-            // the cells that can hold the object's points, its float bounds widened by their rounding
-            const double lower = box.lowerLeft[a] - cloud.origin[a], upper = box.lowerLeft[a] + box.size[a] - cloud.origin[a];
-            lo[a] = max(lo[a], CloudCellIndex(lower - 4.0 * std::numeric_limits<float>::epsilon() * (fabs(lower) + cloud.size), cloud.size));
-            hi[a] = min(hi[a], CloudCellIndex(upper + 4.0 * std::numeric_limits<float>::epsilon() * (fabs(upper) + cloud.size), cloud.size));
-        }
-        if (!(fabs(lo[a]) < 9e15) || !(fabs(hi[a]) < 9e15))
-            return false;
-    }
+    if (!SubsurfaceCellWindow(cloud, at, radius, cloud.size, cloud.litLevel, lo, hi))
+        return false;
+    const double radiusSqr = Sqr(radius);
+    std::vector<SubsurfaceGatheredCell> gathered;
     for (double cx = lo[X]; cx <= hi[X]; cx++)
     for (double cy = lo[Y]; cy <= hi[Y]; cy++)
     for (double cz = lo[Z]; cz <= hi[Z]; cz++)
     {
-        SubsurfaceCellKey key = { cloud.object, cloud.sizeLevel, std::int64_t(cx), std::int64_t(cy), std::int64_t(cz), cloud.photons,
-                                  cloud.radiosity, cloud.preparedSetId, cloud.depthLevel, cloud.flesh->finish->LightSamples, qualityFlags.normals };
-        key.lights = cloud.parts->lightsKey;
-        // what of the view the cell depends on: the camera off the map, the radiosity cache, the photon maps
-        key.camera = cloud.map ? 0 : ssltCameraId;
-        key.view = cloud.radiosity ? threadData->subsurfaceCache->View() : 0;
-        key.photonShot = cloud.photons ? threadData->subsurfaceCache->PhotonShot() : 0;
-        const SubsurfaceCell *&known = ssltCells[key];
-        if (known == nullptr)
+        if (cloud.map && (cloud.litLevel > cloud.readLevel))
         {
-            bool build;
-            std::shared_ptr<SubsurfaceCell> cell = threadData->subsurfaceCache->Acquire(key, build);
-            if (build)
+            const double index[3] = { cx, cy, cz };
+            double distSqr = 0.0;
+            for (int a = 0; a < 3; a++)
             {
-                // a radiosity cell's jobs read state of the builder's own, so only the others are offered
-                const bool offer = !key.radiosity;
-                if (offer)
-                {
-                    std::vector<int> slots;
-                    for (const LightSource *light : cloud.lights)
-                    {
-                        auto own = std::find(threadData->lightSources.begin(), threadData->lightSources.end(), light);
-                        slots.push_back((own != threadData->lightSources.end()) ? int(own - threadData->lightSources.begin()) : -1);
-                    }
-                    auto shared = std::make_shared<const SubsurfaceCloud>(cloud);
-                    threadData->subsurfaceCache->Offer(cell.get(), [shared, slots, key, cell](Trace& helper)
-                    {
-                        return helper.HelpSubsurfaceCell(*shared, slots, key, *cell);
-                    });
-                }
-                struct Withdrawal final
-                {
-                    SubsurfaceCache *cache;
-                    const SubsurfaceCell *cell;
-                    ~Withdrawal() { if (cache != nullptr) cache->Withdraw(cell); }
-                } withdrawal = { offer ? threadData->subsurfaceCache.get() : nullptr, cell.get() };
-                BuildSubsurfaceCell(cloud, key, *cell);
+                const double low = cloud.origin[a] + index[a] * cloud.size;
+                distSqr += Sqr(max(0.0, max(low - at[a], at[a] - low - cloud.size)));
             }
-            else
-                WorkOnSubsurfaceCell(cloud, key, *cell, false);
-            known = cell.get();
+            if (distSqr > radiusSqr)
+                continue;
         }
-        // A cell is unusable only when its build threw, which stops the render.
-        if (!known->usable)
-        {
-            threadData->subsurfaceCache->CheckCap();
-            throw POV_EXCEPTION_STRING("A subsurface point cloud cell could not be built.");
-        }
+        SubsurfaceCellKey key = SubsurfaceCloudCellKey(cloud, std::int64_t(cx), std::int64_t(cy), std::int64_t(cz));
+        gathered.push_back({ Vector3d(cx, cy, cz), key, &ssltCells[key], nullptr });
+    }
+    // The cells are summed in their own order, so the image does not depend on which were waited on.
+    ReadySubsurfaceCells(cloud, gathered);
+    for (const SubsurfaceGatheredCell& entry : gathered)
+    {
+        const SubsurfaceCell *known = *entry.known;
+        if (known->empty)
+            continue;
         // under a budget the cell is pinned until the point that gathered it is shaded, read back first if it was spilled
         if (budget != nullptr)
         {
@@ -10332,7 +10550,7 @@ bool Trace::GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre
         if (!known->nodes.empty())
         {
             cloud.cells.push_back(known);
-            cloud.coords.push_back(Vector3d(cx, cy, cz));
+            cloud.coords.push_back(entry.coords);
         }
     }
     return true;
@@ -10344,6 +10562,10 @@ const SubsurfaceCell *Trace::FindSubsurfaceCell(const SubsurfaceCloud& cloud, co
     const Vector3d q = cloud.map ? cloud.map->ToMap(world) : world;
     Vector3d key(CloudCellIndex(q[X] - cloud.origin[X], cloud.size), CloudCellIndex(q[Y] - cloud.origin[Y], cloud.size),
                  CloudCellIndex(q[Z] - cloud.origin[Z], cloud.size));
+    // cells split from a map read hold a point on a face in the cell above it, as the map's cubes do (TakeMapPoints)
+    if (cloud.map && (cloud.litLevel > cloud.readLevel))
+        for (int a = 0; a < 3; a++)
+            key[a] = floor((q[a] - cloud.origin[a]) / cloud.size);
     for (int i = 0; i < cloud.cells.size(); i++)
         if ((cloud.coords[i] - key).lengthSqr() < 0.25)
             return cloud.cells[i];
@@ -10367,9 +10589,243 @@ const SubsurfaceCell *Trace::FindSubsurfaceCell(const SubsurfaceCloud& cloud, co
     return nearest;
 }
 
+// The hierarchy of the reach-wide cube (reach, at the reach's level) as one cell built it, over its lit cells' points: its cells
+// are built first, then their points are put back in the order of the cube's read and the hierarchy made over them as a
+// cell makes its own, so that it is the one the cube had before it was cut. Made once and kept for the cloud's other points.
+std::shared_ptr<const SubsurfaceReadTree> Trace::SubsurfaceReachTree(const SubsurfaceCloud& cloud, const std::int64_t reach[3])
+{
+    SubsurfaceCellKey treeKey = SubsurfaceCloudCellKey(cloud, reach[X], reach[Y], reach[Z]);
+    treeKey.sizeLevel += cloud.litLevel - cloud.reachLevel;
+    {
+        auto known = ssltReachTrees.find(treeKey);
+        if (known != ssltReachTrees.end())
+            return known->second;
+    }
+    std::shared_ptr<const SubsurfaceReadTree> kept = threadData->subsurfaceCache->ReadTree(treeKey, [&]() { return BuildSubsurfaceReachTree(cloud, reach); });
+    ssltReachTrees[treeKey] = kept;
+    return kept;
+}
+
+std::shared_ptr<const SubsurfaceReadTree> Trace::BuildSubsurfaceReachTree(const SubsurfaceCloud& cloud, const std::int64_t reach[3])
+{
+    auto tree = std::make_shared<SubsurfaceReadTree>();
+    // the cube's read: at the reach's level, or the frame's own where the reach is wider, which its cube 0 holds
+    surface_map::Coords cube = { reach[X], reach[Y], reach[Z] };
+    bool holds = true;
+    if (cloud.reachLevel < 0)
+    {
+        holds = (cube[X] == 0) && (cube[Y] == 0) && (cube[Z] == 0);
+        cube = { 0, 0, 0 };
+    }
+    for (int a = 0; a < 3; a++)
+        holds = holds && (cube[a] >= 0) && ((cloud.readLevel >= 62) || ((cube[a] >> cloud.readLevel) == 0));
+    if (holds)
+    {
+        // a reach wider than the frame by more than the cut leaves cells as wide as the frame or wider: the frame's cell 0
+        const int shift = max(cloud.litLevel - cloud.readLevel, 0);
+        const std::int64_t across = std::int64_t(1) << shift;
+        std::vector<SubsurfaceGatheredCell> cells;
+        for (std::int64_t sx = 0; sx < across; sx++)
+            for (std::int64_t sy = 0; sy < across; sy++)
+                for (std::int64_t sz = 0; sz < across; sz++)
+                {
+                    const SubsurfaceCellKey key = SubsurfaceCloudCellKey(cloud, cube[X] * across + sx, cube[Y] * across + sy, cube[Z] * across + sz);
+                    cells.push_back({ Vector3d(double(key.x), double(key.y), double(key.z)), key, &ssltCells[key], nullptr });
+                }
+        ReadySubsurfaceCells(cloud, cells);
+        // each point's cell and its index there, in the order of the read, which is the order of the points' places
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> where;
+        std::vector<std::uint32_t> counts(cells.size(), 0);
+        bool agree = true;
+        if (shift == 0)
+        {
+            // the cube is one cell, whose points are in the read's order
+            const SubsurfaceCell *cell = *cells.front().known;
+            counts[0] = std::uint32_t(cell->empty ? 0 : cell->points.size());
+            for (std::uint32_t k = 0; k < counts[0]; k++)
+                where.emplace_back(0, k);
+        }
+        else
+        {
+            const surface_map::Map::Points read = (*cloud.map)->Read(cloud.readLevel, cube, cloud.depthLevel, threadData);
+            std::shared_ptr<const std::vector<std::uint32_t>> places = MapReadPlaces(cloud, cells.front().key, &read);
+            size_t ordinal = 0;
+            for (const surface_map::Map::Part& part : read.parts)
+                for (const surface_map::Map::Chunk *chunk : part.chunks)
+                    for (const surface_map::Record& record : chunk->records)
+                    {
+                        const std::uint32_t place = (ordinal < places->size()) ? (*places)[ordinal] : kSubsurfaceSheetPlace;
+                        ordinal++;
+                        if ((place == kSubsurfaceSheetPlace) || (place == kSubsurfaceInsidePlace))
+                            continue;
+                        std::int64_t at[3];
+                        CloudSplitCell(cloud.origin, cloud.size, shift, cube, surface_map::Map::Position(part, record), at);
+                        const size_t s = size_t(((at[X] - cube[X] * across) * across + (at[Y] - cube[Y] * across)) * across + (at[Z] - cube[Z] * across));
+                        where.emplace_back(std::uint32_t(s), counts[s]++);
+                    }
+            agree = (ordinal == places->size());
+        }
+        // the cells' points, pinned while they are copied
+        CacheBudget *budget = threadData->subsurfaceCache->Budget();
+        struct Pins final
+        {
+            std::vector<SubsurfaceCell*> held;
+            ~Pins() { for (SubsurfaceCell *cell : held) cell->Unpin(); }
+        } pins;
+        std::vector<std::vector<int>> slot(cells.size());
+        const SubsurfaceCell *any = nullptr;
+        // room for every pin first, so that none is taken that a failed allocation would leave held
+        pins.held.reserve(cells.size());
+        size_t pinnedBytes = 0;
+        for (size_t c = 0; c < cells.size(); c++)
+        {
+            SubsurfaceCell *cell = const_cast<SubsurfaceCell*>(*cells[c].known);
+            if (cell->empty)
+            {
+                agree = agree && (counts[c] == 0);
+                continue;
+            }
+            if (budget != nullptr)
+            {
+                budget->Pin(*cell);
+                pins.held.push_back(cell);
+                pinnedBytes += cell->PinnedBytes();
+                budget->NotePins(ssltPins.size() + pins.held.size(), ssltPinnedBytes + pinnedBytes);
+            }
+            agree = agree && (cell->points.size() == counts[c]) && (cell->lights == int(cloud.lights.size()));
+            slot[c].assign(cell->points.size(), -1);
+            for (size_t i = 0; agree && (i < cell->points.size()); i++)
+            {
+                const unsigned id = cell->points[i].id;
+                agree = (id < slot[c].size()) && (slot[c][id] < 0);
+                if (agree)
+                    slot[c][id] = int(i);
+            }
+            any = cell;
+        }
+        // every point of the read is in one of its cells, as TakeMapPoints shares them out
+        if (!agree)
+            throw POV_EXCEPTION_STRING("A subsurface point cloud's cells do not hold the points of their map read.");
+        if (any != nullptr)
+        {
+            const int stride = any->lights * MathColour::channels;
+            std::vector<SubsurfacePoint> points;
+            points.reserve(where.size());
+            std::vector<float> byPlace(where.size() * size_t(stride));
+            for (size_t place = 0; place < where.size(); place++)
+            {
+                const SubsurfaceCell *cell = *cells[where[place].first].known;
+                const std::uint32_t k = where[place].second;
+                points.push_back(cell->points[slot[where[place].first][k]]);
+                points.back().id = unsigned(place);
+                std::copy(cell->visibility.begin() + size_t(k) * stride, cell->visibility.begin() + size_t(k + 1) * stride, byPlace.begin() + place * stride);
+            }
+            for (int a = 0; a < 3; a++)
+                tree->step[a] = any->step[a];
+            tree->lights = any->lights;
+            std::vector<SubsurfaceNode> nodes;
+            BuildSubsurfaceHierarchy(points, nodes);
+            tree->nodes.reserve(nodes.size());
+            for (const SubsurfaceNode& node : nodes)
+                tree->nodes.push_back({ node.lo, node.hi, node.first, node.count });
+            tree->normals.resize(points.size() * 3);
+            tree->visibility.resize(points.size() * size_t(stride));
+            for (size_t i = 0; i < points.size(); i++)
+            {
+                for (int a = 0; a < 3; a++)
+                    tree->normals[i * 3 + a] = points[i].normal[a];
+                std::copy(byPlace.begin() + size_t(points[i].id) * stride, byPlace.begin() + size_t(points[i].id + 1) * stride, tree->visibility.begin() + i * stride);
+            }
+        }
+    }
+    return tree;
+}
+
+// On the map where the lit cells are finer than the reach: the lookup below, among the points of the reach-wide cube holding
+// the point as it was one cell, the gather about the exit point having taken the reach-wide cubes; else the nearest of them
+// within rounding of the point, as FindSubsurfaceCell finds it.
+bool Trace::LookupReachVisibility(const SubsurfaceCloud& cloud, const Vector3d& q, const Vector3d& normal, SubsurfaceVisibility& visibility)
+{
+    const double size = (*cloud.map)->Spacing(cloud.reachLevel);
+    const Vector3d m = cloud.map->ToMap(q);
+    double lo[3], hi[3];
+    if (!SubsurfaceCellWindow(cloud, cloud.gatherAt, cloud.gatherRadius, size, cloud.reachLevel, lo, hi))
+        return false;
+    std::int64_t reach[3];
+    bool inside = true;
+    for (int a = 0; a < 3; a++)
+    {
+        const double index = CloudCellIndex(m[a] - cloud.origin[a], size);
+        inside = inside && (index >= lo[a]) && (index <= hi[a]);
+        reach[a] = std::int64_t(index);
+    }
+    std::shared_ptr<const SubsurfaceReadTree> tree;
+    if (inside)
+    {
+        tree = SubsurfaceReachTree(cloud, reach);
+        if (tree->nodes.empty())
+            tree.reset();
+    }
+    if (!tree)
+    {
+        double best = Sqr(1e-6 * size);
+        for (double cx = lo[X]; cx <= hi[X]; cx++)
+        for (double cy = lo[Y]; cy <= hi[Y]; cy++)
+        for (double cz = lo[Z]; cz <= hi[Z]; cz++)
+        {
+            const double index[3] = { cx, cy, cz };
+            double distSqr = 0.0;
+            for (int a = 0; a < 3; a++)
+            {
+                const double low = cloud.origin[a] + index[a] * size;
+                distSqr += Sqr(max(0.0, max(low - m[a], m[a] - low - size)));
+            }
+            if (!(distSqr <= best))
+                continue;
+            const std::int64_t near[3] = { std::int64_t(cx), std::int64_t(cy), std::int64_t(cz) };
+            std::shared_ptr<const SubsurfaceReadTree> other = SubsurfaceReachTree(cloud, near);
+            if (other->nodes.empty())
+                continue;
+            best = distSqr;
+            tree = other;
+        }
+        if (!tree)
+            return false;
+    }
+    auto boxSqr = [&q](const SubsurfaceReadTree::Node& node)
+    {
+        double d = 0.0;
+        for (int a = 0; a < 3; a++)
+            d += Sqr(max(0.0, max(node.lo[a] - q[a], q[a] - node.hi[a])));
+        return d;
+    };
+    const std::vector<SubsurfaceReadTree::Node>& nodes = tree->nodes;
+    int index = 0;
+    while (nodes[index].count == 0)
+        index = (boxSqr(nodes[index + 1]) <= boxSqr(nodes[nodes[index].first])) ? index + 1 : nodes[index].first;
+    const SubsurfaceReadTree::Node& leaf = nodes[index];
+    Vector3d n = normal.normalized();
+    if (boxSqr(leaf) > Sqr(kCloudDisc * SubsurfaceSpacing(tree->step, n)))
+        return false;
+    const int stride = tree->lights * MathColour::channels;
+    visibility.Reset(cloud.lights.size());
+    for (int i = leaf.first; i < leaf.first + leaf.count; i++)
+    {
+        const float *p = &tree->normals[size_t(i) * 3];
+        double facing = p[0] * n[X] + p[1] * n[Y] + p[2] * n[Z];
+        if (facing >= 0.5)
+            visibility.Add(tree->visibility.data() + size_t(i) * stride);
+    }
+    visibility.Finish();
+    return visibility.count > 0;
+}
+
 // Per-light visibility at a surface point from the leaf of the cloud hierarchy nearest it, among points facing the same way.
 bool Trace::LookupSubsurfaceVisibility(const SubsurfaceCloud& cloud, const Vector3d& q, const Vector3d& normal, SubsurfaceVisibility& visibility)
 {
+    // cells cut from a reach-wide cube read the hierarchy the cube had as one cell, so the same points vote as before it was cut
+    if (cloud.map && (cloud.litLevel > cloud.reachLevel))
+        return LookupReachVisibility(cloud, q, normal, visibility);
     const SubsurfaceCell *cell = FindSubsurfaceCell(cloud, q);
     if (cell == nullptr)
         return false;

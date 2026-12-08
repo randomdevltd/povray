@@ -370,7 +370,7 @@ size_t SubsurfaceCellKeyHash::operator()(const SubsurfaceCellKey& k) const
 {
     size_t h = std::hash<const void*>()(k.object) ^
                (std::hash<size_t>()(k.preparedSetId) * 65599u) ^ std::hash<double>()(k.lightSamples);
-    for (std::int64_t v : { std::int64_t(k.sizeLevel), k.x, k.y, k.z, std::int64_t(k.radiosity), std::int64_t(k.photons), std::int64_t(k.depthLevel), std::int64_t(k.normals),
+    for (std::int64_t v : { std::int64_t(k.sizeLevel), k.x, k.y, k.z, std::int64_t(k.radiosity), std::int64_t(k.photons), std::int64_t(k.depthLevel), std::int64_t(k.reachLevel), std::int64_t(k.normals),
                             std::int64_t(k.camera), std::int64_t(k.view), std::int64_t(k.photonShot), std::int64_t(k.lights) })
         h = h * 1000003u ^ std::hash<std::int64_t>()(v);
     return h;
@@ -634,7 +634,42 @@ std::uint64_t SubsurfaceStore::PhotonShot(bool fresh)
 {
     // a fresh shooting leaves the photon cells of the last one unreadable; the view sets it before it renders
     if (fresh)
+    {
         Drop([](const SubsurfaceCellKey& key, const SubsurfaceCell&) { return key.photonShot != 0; });
+        // and the hierarchies of their reach-wide cubes, whose bytes are refunded
+        std::vector<std::shared_ptr<ReadTreeEntry>> dropped;
+        {
+            std::lock_guard<std::mutex> lock(readTreesMutex);
+            // room for them all before any is taken out, so that none leaves the store without its refund
+            dropped.reserve(readTrees.size());
+            for (auto slot = readTrees.begin(); slot != readTrees.end(); )
+                if (slot->first.photonShot != 0)
+                {
+                    dropped.push_back(slot->second);
+                    slot = readTrees.erase(slot);
+                }
+                else
+                    ++slot;
+        }
+        std::int64_t refunded = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            for (const std::shared_ptr<ReadTreeEntry>& entry : dropped)
+            {
+                auto known = mapBytes.find(entry->tree.get());
+                if ((entry->tree == nullptr) || (known == mapBytes.end()))
+                    continue;
+                charged -= std::min(charged, known->second);
+                refunded += std::int64_t(known->second);
+                mapBytes.erase(known);
+            }
+            // as after Drop, the next view stops only if what is left passes the cap
+            refused = (charged > cap) ? charged : 0;
+            refusedAt = 0.0;
+        }
+        if ((budget != nullptr) && (refunded > 0))
+            budget->Charge(*mapAccount, -refunded);
+    }
     std::lock_guard<std::mutex> lock(mutex);
     if (fresh || (photonShots == 0))
         ++photonShots;
@@ -692,21 +727,23 @@ void SubsurfaceStore::ChargeMap(const void *map, size_t bytes)
     {
         std::lock_guard<std::mutex> lock(mutex);
         size_t& known = mapBytes[map];
-        if (bytes <= known)
-            return;
-        charged += bytes - known;
-        grown = std::int64_t(bytes - known);
-        known = bytes;
-        peak = std::max(peak, charged + staged);
-        if ((charged > cap) && (refused == 0))
+        if (bytes > known)
         {
-            refused = charged;
-            refusedAt = progress;
+            charged += bytes - known;
+            grown = std::int64_t(bytes - known);
+            known = bytes;
+            peak = std::max(peak, charged + staged);
+            if ((charged > cap) && (refused == 0))
+            {
+                refused = charged;
+                refusedAt = progress;
+            }
         }
     }
     // surface maps are read anywhere along a gather, so they are pinned; counted outside the store's lock
-    if (budget != nullptr)
+    if ((budget != nullptr) && (grown > 0))
         budget->Charge(*mapAccount, grown);
+    // checked whether or not this call counted it, so that no caller goes on past a refusal another caller met
     CheckCap();
 }
 
@@ -831,6 +868,7 @@ void SubsurfaceCache::Offer(const SubsurfaceCell *cell, std::function<bool(Trace
     {
         std::lock_guard<std::mutex> lock(offersMutex);
         offers.emplace_back(cell, std::make_shared<std::function<bool(Trace&)>>(std::move(work)));
+        offerCount.store(offers.size(), std::memory_order_release);
     }
     offered.notify_all();
 }
@@ -839,12 +877,16 @@ void SubsurfaceCache::Withdraw(const SubsurfaceCell *cell)
 {
     std::lock_guard<std::mutex> lock(offersMutex);
     offers.erase(std::remove_if(offers.begin(), offers.end(), [cell](const auto& offer) { return offer.first == cell; }), offers.end());
+    offerCount.store(offers.size(), std::memory_order_release);
     offered.notify_all();
 }
 
 bool SubsurfaceCache::Help(Trace& trace, std::chrono::milliseconds wait)
 {
     std::vector<std::shared_ptr<std::function<bool(Trace&)>>> works;
+    // the poll before each pixel block costs nothing while no cell is being built
+    if ((wait.count() == 0) && (offerCount.load(std::memory_order_acquire) == 0))
+        return false;
     {
         std::unique_lock<std::mutex> lock(offersMutex);
         if (offers.empty() && (wait.count() > 0))
@@ -934,6 +976,48 @@ bool SubsurfaceStore::ClosedMesh(const void *mesh, const std::function<bool()>& 
     if (found != closedMeshes.end())
         return found->second;
     return closedMeshes[mesh] = compute();
+}
+
+std::shared_ptr<const std::vector<std::uint32_t>> SubsurfaceStore::ReadPlaces(const SubsurfaceCellKey& read,
+                                                                               const std::function<std::vector<std::uint32_t>()>& compute)
+{
+    std::shared_ptr<ReadPlacesEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(readPlacesMutex);
+        std::shared_ptr<ReadPlacesEntry>& slot = readPlaces[read];
+        if (!slot)
+            slot = std::make_shared<ReadPlacesEntry>();
+        entry = slot;
+    }
+    // the first cell to ask makes them; the read's other cells wait for it here (an exception lets the next one try)
+    std::call_once(entry->once, [&]() { entry->places = std::make_shared<const std::vector<std::uint32_t>>(compute()); });
+    // counted once the vector is kept, so a cap it passes leaves no bytes counted for a vector that is gone; every caller
+    // checks, the first counting it
+    ChargeMap(entry.get(), entry->places->capacity() * sizeof(std::uint32_t));
+    return entry->places;
+}
+
+std::shared_ptr<const SubsurfaceReadTree> SubsurfaceStore::ReadTree(const SubsurfaceCellKey& reach,
+                                                                    const std::function<std::shared_ptr<const SubsurfaceReadTree>()>& build)
+{
+    std::shared_ptr<ReadTreeEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(readTreesMutex);
+        auto known = readTrees.find(reach);
+        if (known != readTrees.end())
+            entry = known->second;
+        else
+        {
+            // made before it is put in, so that a failed allocation leaves no empty entry
+            entry = std::make_shared<ReadTreeEntry>();
+            readTrees.emplace(reach, entry);
+        }
+    }
+    // one thread builds it while the others wait: its builder only waits on cells, whose builders never wait here
+    std::call_once(entry->once, [&]() { entry->tree = build(); });
+    // counted once the tree is kept; every caller checks, the first counting it, and a cap it passes stops the render
+    ChargeMap(entry->tree.get(), entry->tree->Bytes());
+    return entry->tree;
 }
 
 void SubsurfaceStore::CheckCap() const
@@ -1120,7 +1204,7 @@ double SubsurfaceSpacing(const double step[3], const Vector3d& normal)
     return (density > 0.0) ? sqrt(facing / density) : std::max(step[0], std::max(step[1], step[2]));
 }
 
-void SubsurfaceCell::BuildHierarchy()
+void BuildSubsurfaceHierarchy(std::vector<SubsurfacePoint>& points, std::vector<SubsurfaceNode>& nodes)
 {
     nodes.clear();
     if (!points.empty())
@@ -1128,6 +1212,11 @@ void SubsurfaceCell::BuildHierarchy()
         nodes.reserve(points.size());
         BuildSubsurfaceNode(points, nodes, 0, int(points.size()));
     }
+}
+
+void SubsurfaceCell::BuildHierarchy()
+{
+    BuildSubsurfaceHierarchy(points, nodes);
     size_t words = (nodes.size() + 31) / 32;
     read.reset(new std::atomic<std::uint32_t>[words]);
     for (size_t i = 0; i < words; i++)

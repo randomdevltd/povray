@@ -1324,6 +1324,8 @@ class Trace
             int sizeLevel = 0, depthLevel = kCloudNoDepthLevel; ///< on the map: depthLevel is the points' map level
             const surface_map::Instance *map = nullptr; ///< the object's surface map, for a bounded object
             int litLevel = 0; ///< on the map: the level whose cubes are the lit cells
+            int readLevel = 0; ///< on the map: the level whose cubes' reads the lit cells take their points from
+            int reachLevel = 0; ///< on the map: the level whose cubes are as wide as the reach, which seed the points' draws
             Vector3d origin = Vector3d(0.0); ///< where cell 0 starts: on the map its frame's origin
             SubsurfaceUnserved unserved = kUnservedSheet; ///< why the cloud could not be opened
             double size = 0.0, spacing = 0.0, reach = 0.0; ///< spacing: that of the cell holding the exit point
@@ -1344,6 +1346,10 @@ class Trace
             mutable bool entryEtasKept = false; ///< within one exit point's bounce export, over its viewing directions
             std::vector<const SubsurfaceCell*> cells;
             std::vector<Vector3d> coords;
+            /// The sphere of the last gather, on the map in the map's frame and units: single scattering's shadow lookup
+            /// takes the reach-wide cubes about it as the gather took them when its cells were as wide as the reach.
+            Vector3d gatherAt = Vector3d(0.0);
+            double gatherRadius = 0.0;
             /// Under a memory budget, where its last gather's pins start on the thread's stack of pinned cells.
             size_t pinMark = 0;
             bool internalServed = false; ///< whether the cloud gave the buried lights' radiance at the exit point, from points of its own class
@@ -1390,6 +1396,8 @@ class Trace
         /// The finished cells this thread has used, so it need not ask the shared cache again.
         /// The raw pointers hold only while cells are never freed mid-render: there is no eviction, the cap throws instead.
         std::unordered_map<SubsurfaceCellKey, const SubsurfaceCell*, SubsurfaceCellKeyHash> ssltCells;
+        /// The reach-wide hierarchies this thread's shadow lookups have read (SubsurfaceReachTree).
+        std::unordered_map<SubsurfaceCellKey, std::shared_ptr<const SubsurfaceReadTree>, SubsurfaceCellKeyHash> ssltReachTrees;
         std::map<std::pair<const void*, PreparedSetId>, SubsurfaceParts> ssltParts;
         struct SubsurfaceUnservedCount { std::atomic<std::uint64_t> *shared = nullptr; std::uint64_t pending = 0; };
         std::map<std::pair<const void*, int>, SubsurfaceUnservedCount> ssltUnserved;
@@ -1494,6 +1502,23 @@ class Trace
         bool OpenSubsurfaceCloud(const Intersection& out, const Ray& eye, const SubsurfaceProfile& profile,
                                  const std::vector<const LightSource*>& lights, SubsurfaceCloud& cloud);
         bool GatherSubsurfaceCells(SubsurfaceCloud& cloud, const Vector3d& centre, double radius);
+        /// A cell a gather needs: its place, key and this thread's entry for it.
+        struct SubsurfaceGatheredCell final
+        {
+            Vector3d coords;
+            SubsurfaceCellKey key;
+            const SubsurfaceCell **known;              ///< this thread's entry for the cell, set once it is ready
+            std::shared_ptr<SubsurfaceCell> building;  ///< a cell another thread is building, waited on after this one's own
+        };
+        void ReadySubsurfaceCells(const SubsurfaceCloud& cloud, std::vector<SubsurfaceGatheredCell>& gathered);
+        SubsurfaceCellKey SubsurfaceCloudCellKey(const SubsurfaceCloud& cloud, std::int64_t x, std::int64_t y, std::int64_t z) const;
+        bool SubsurfaceCellWindow(const SubsurfaceCloud& cloud, const Vector3d& at, double radius, double size, int level, double lo[3], double hi[3]) const;
+        std::uint32_t MapRecordPlace(const SubsurfaceCloud& cloud, std::uint32_t leaf, const Vector3d& position, const Vector3d& normal, std::uint32_t kept);
+        /// The places of a map read's records (read is its surface_map::Map::Points), shared by the cells cut from it.
+        std::shared_ptr<const std::vector<std::uint32_t>> MapReadPlaces(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, const void *read);
+        std::shared_ptr<const SubsurfaceReadTree> SubsurfaceReachTree(const SubsurfaceCloud& cloud, const std::int64_t reach[3]);
+        std::shared_ptr<const SubsurfaceReadTree> BuildSubsurfaceReachTree(const SubsurfaceCloud& cloud, const std::int64_t reach[3]);
+        bool LookupReachVisibility(const SubsurfaceCloud& cloud, const Vector3d& q, const Vector3d& normal, SubsurfaceVisibility& visibility);
         const SubsurfaceCell *FindSubsurfaceCell(const SubsurfaceCloud& cloud, const Vector3d& q, bool nearestAny = false);
         bool LookupSubsurfaceVisibility(const SubsurfaceCloud& cloud, const Vector3d& q, const Vector3d& normal, SubsurfaceVisibility& visibility);
         bool ComputeSubsurfaceCloud(const Intersection& out, const Vector3d& base, const SubsurfaceProfile& profile, double ftOut, SubsurfaceCloud& cloud,
@@ -1551,7 +1576,7 @@ class Trace
         /// The translucency a finish carries, its untransported channels given the carried ones' mean.
         static PreciseMathColour CarriedTranslucency(const FINISH *finish);
         std::vector<const LightSource*> ssltScratchInternalLights;
-        void LightCloudInternal(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell, int k, const Intersection& hit,
+        void LightCloudInternal(const SubsurfaceCloud& cloud, const SubsurfaceCellKey& key, SubsurfaceCell& cell, int k, int draw, const Intersection& hit,
                                 const Vector3d& outward, const std::vector<char>& uses, TraceTicket& ticket);
         bool GatherCloudInternal(const Vector3d& x, const Vector3d& n, const Vector3d& u1, const Vector3d& u2, double farDepth,
                                  std::uint64_t cls, SubsurfaceCloud& cloud, MathColour result[2], bool* nearest);

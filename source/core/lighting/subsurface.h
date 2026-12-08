@@ -150,6 +150,8 @@ const int kCloudNoDepthLevel = -10000;
 /// Memory all subsurface clouds may take together when global_settings { subsurface { memory MB } } sets a cap; without
 /// one they take the memory they need, and the system's own out-of-memory failure stops the render.
 const double kSubsurfaceUncappedMB = 0.0;
+/// A map record's place among its read's points when no point is made of it: on a part with no inside, or inside the body.
+const std::uint32_t kSubsurfaceSheetPlace = 0xFFFFFFFFu, kSubsurfaceInsidePlace = 0xFFFFFFFEu;
 
 /// The most map points per square millimetre a bounded method 2 body without its own subsurface { domain_cells } asks: it
 /// asks one per square of its material's shortest diffusion length 1/sigma_tr at its colour, at most this many, a spacing
@@ -210,6 +212,31 @@ struct SubsurfaceNode final
 /// The distance between points with these steps along the axes on a surface with this unit normal.
 double SubsurfaceSpacing(const double step[3], const Vector3d& normal);
 
+/// Builds a point hierarchy over the points, reordering them: the one a cell builds over its own.
+void BuildSubsurfaceHierarchy(std::vector<SubsurfacePoint>& points, std::vector<SubsurfaceNode>& nodes);
+
+/// On the surface map, where the lit cells are finer than the reach: the hierarchy the points of a reach-wide cube's map read
+/// take as one cell, over its cells' lit points in the read's order, with each point's facing and shadows in hierarchy order.
+/// Single scattering's cached-shadow lookup reads it, so that which points vote on a shadow does not depend on how the
+/// cube is cut into cells.
+struct SubsurfaceReadTree final
+{
+    struct Node final
+    {
+        Vector3d lo, hi;
+        int first, count; ///< as SubsurfaceNode's
+    };
+    std::vector<Node> nodes; ///< empty where the read holds no points
+    std::vector<float> normals; ///< three floats a point, in hierarchy order
+    std::vector<float> visibility; ///< per point in hierarchy order, per light, per channel, as a cell's
+    double step[3] = {};
+    int lights = 0;
+    size_t Bytes() const
+    {
+        return sizeof(*this) + nodes.capacity() * sizeof(Node) + (normals.capacity() + visibility.capacity()) * sizeof(float);
+    }
+};
+
 /// The irradiance cloud of one object in one cube of space, with its point hierarchy; see doc/PERF.md. Under a memory
 /// budget a ready cell is a block of the budget: a gather pins it, and an unpinned one may be spilled and read back.
 struct SubsurfaceCell final : public SpillBlock
@@ -225,6 +252,7 @@ struct SubsurfaceCell final : public SpillBlock
     double step[3] = {}; ///< between points on a surface facing each axis, in scene units
     int lights = 0;
     bool usable = false;
+    bool empty = false; ///< ready and usable with no points: never spilled, so a gather passes it by without a pin
     std::uint64_t view = 0; ///< the view of the scene that built it
     SubsurfaceStepTerm term = kStepDiffusion; ///< the rule that set its finest step
     size_t charged = 0, staged = 0; ///< bytes of its finished arrays counted against the cap; of its rows while casting
@@ -257,9 +285,9 @@ struct SubsurfaceCell final : public SpillBlock
     std::vector<const void*> layers; ///< while lighting, those of all cast points in point order
     std::vector<size_t> tapStart; ///< while lighting, where each point's normals begin in taps
     /// On the surface map, while lighting: the read its points came from, and each point's part, chunk in the part and record
-    /// in the chunk, from which its hit is rebuilt when it is lit.
+    /// in the chunk, from which its hit is rebuilt when it is lit, and the place that seeds its draws.
     std::shared_ptr<const void> mapRead;
-    struct MapRef final { std::uint32_t part, chunk, record; };
+    struct MapRef final { std::uint32_t part, chunk, record, draw; };
     std::vector<MapRef> mapRefs;
 protected:
     size_t HeldBytes() const override;
@@ -286,10 +314,13 @@ struct SubsurfaceCellKey final
     std::uint64_t camera = 0, view = 0, photonShot = 0;
     /// the lights its object's parts receive (their lit_by_tags queries resolved in its view), as a hash of their indices
     std::uint64_t lights = 0;
+    /// on a surface map: the level of the cube as wide as the reach, which sets the cube whose map read the cell takes its
+    /// points from and seeds their draws (after the fields the gathers give in order)
+    int reachLevel = 0;
     bool operator==(const SubsurfaceCellKey& o) const
     {
         return object == o.object && sizeLevel == o.sizeLevel && x == o.x && y == o.y && z == o.z && radiosity == o.radiosity &&
-               photons == o.photons && preparedSetId == o.preparedSetId && depthLevel == o.depthLevel && lightSamples == o.lightSamples && normals == o.normals &&
+               photons == o.photons && preparedSetId == o.preparedSetId && depthLevel == o.depthLevel && reachLevel == o.reachLevel && lightSamples == o.lightSamples && normals == o.normals &&
                camera == o.camera && view == o.view && photonShot == o.photonShot && lights == o.lights;
     }
 };
@@ -355,6 +386,15 @@ class SubsurfaceStore final
         /// The memory and table figures of the statistics, for all views so far.
         void Totals(SubsurfaceCloudStatistics& stats) const;
         bool ClosedMesh(const void *mesh, const std::function<bool()>& compute);
+        /// The place each record of a map read holds among the read's points (kSubsurfaceSheetPlace or kSubsurfaceInsidePlace
+        /// for a record no point is made of), made once by the first of the cells cut from that read to ask and shared by the others; read names
+        /// the read's object, cube and levels. Its bytes are counted with the surface maps.
+        std::shared_ptr<const std::vector<std::uint32_t>> ReadPlaces(const SubsurfaceCellKey& read,
+                                                                     const std::function<std::vector<std::uint32_t>()>& compute);
+        /// The hierarchy of a reach-wide cube's read, under the key of the cell the cube was before it was cut (with its lit
+        /// cells' other fields): made once by the first caller (the others wait for it; an exception lets the next try) and
+        /// counted with the surface maps. A fresh photon shooting drops those that read photons.
+        std::shared_ptr<const SubsurfaceReadTree> ReadTree(const SubsurfaceCellKey& reach, const std::function<std::shared_ptr<const SubsurfaceReadTree>()>& build);
         std::shared_ptr<const float> Layer(const SubsurfaceBoundary& boundary, int step, int k);
         std::shared_ptr<const SubsurfaceBoundary> Boundary(double eta);
         /// Counts the clouds against a memory budget, spilling ready cells beyond it; a null budget leaves them in memory.
@@ -392,6 +432,20 @@ class SubsurfaceStore final
         std::unordered_map<SubsurfaceCellKey, std::shared_ptr<SubsurfaceCell>, SubsurfaceCellKeyHash> cells;
         std::map<const void*, bool> closedMeshes;
         std::mutex closedMeshesMutex;
+        struct ReadPlacesEntry final
+        {
+            std::once_flag once;
+            std::shared_ptr<const std::vector<std::uint32_t>> places;
+        };
+        std::unordered_map<SubsurfaceCellKey, std::shared_ptr<ReadPlacesEntry>, SubsurfaceCellKeyHash> readPlaces;
+        std::mutex readPlacesMutex;
+        struct ReadTreeEntry final
+        {
+            std::once_flag once;
+            std::shared_ptr<const SubsurfaceReadTree> tree;
+        };
+        std::unordered_map<SubsurfaceCellKey, std::shared_ptr<ReadTreeEntry>, SubsurfaceCellKeyHash> readTrees;
+        std::mutex readTreesMutex;
         size_t cap, charged = 0, staged = 0, peak = 0, refused = 0;
         double progress = 0.0, refusedAt = 0.0;
         std::unordered_map<const void*, size_t> mapBytes; ///< what each map read by the clouds held when last counted
@@ -445,6 +499,15 @@ class SubsurfaceCache final
         std::vector<BudgetObject> Budgets() const;
         /// Whether a mesh's triangles close it: each edge shared by exactly two of them; computed once per mesh.
         bool ClosedMesh(const void *mesh, const std::function<bool()>& compute) { return store->ClosedMesh(mesh, compute); }
+        std::shared_ptr<const std::vector<std::uint32_t>> ReadPlaces(const SubsurfaceCellKey& read,
+                                                                     const std::function<std::vector<std::uint32_t>()>& compute)
+        {
+            return store->ReadPlaces(read, compute);
+        }
+        std::shared_ptr<const SubsurfaceReadTree> ReadTree(const SubsurfaceCellKey& reach, const std::function<std::shared_ptr<const SubsurfaceReadTree>()>& build)
+        {
+            return store->ReadTree(reach, build);
+        }
         /// The camera that cells space their points for: the first of the view's threads to set it, so every thread builds
         /// alike; id names its spacing in the keys of cells off the surface map, 0 while it is unset.
         void SetCamera(const Vector3d& location, double pixelSize, double pixelAngle);
@@ -473,6 +536,7 @@ class SubsurfaceCache final
         std::condition_variable offered;
         std::vector<std::pair<const SubsurfaceCell*, std::shared_ptr<std::function<bool(Trace&)>>>> offers;
         size_t nextOffer = 0;
+        std::atomic<size_t> offerCount{0}; ///< offers.size(), read without the lock by a poll that does not wait
         mutable std::mutex mutex;
         std::unordered_map<const SubsurfaceCell*, std::shared_ptr<SubsurfaceCell>> used; ///< the cells this view acquired
         struct UnservedEntry { std::string description; std::atomic<std::uint64_t> count{0}; };

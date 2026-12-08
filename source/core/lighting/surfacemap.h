@@ -186,6 +186,7 @@ public:
         for (std::uint32_t leaf = 0; leaf < object->Surface_Leaves(); ++leaf) leaves.push_back(object->Surface_Leaf(leaf));
         for (auto& child : root.children) child.store(nullptr, std::memory_order_relaxed);
         Fill(root);
+        bytes.fetch_add(NodeBytes(root), std::memory_order_relaxed);
     }
     ~Map() { Free(root); }
 
@@ -326,6 +327,9 @@ private:
     // Lines a region's level l fires: its disc's area over the spacing squared (each root then stands for exactly that).
     double Lines(const Region& r, int level) const { return std::ceil(std::ldexp(r.crofton, 2 * level)); }
 
+    // What a node and its regions hold, counted once the node is published.
+    static std::size_t NodeBytes(const Node& node) { return sizeof(Node) + node.regions.size() * sizeof(Region); }
+
     // The regions of a node: each surface box that meets its half-open cube, clipped to it.
     void Fill(Node& node) const
     {
@@ -369,7 +373,6 @@ private:
             while (Lines(*r, r->base + 1) <= 1.0) ++r->base;
             node.regions.push_back(std::move(r));
         }
-        bytes.fetch_add(sizeof(Node) + node.regions.size() * sizeof(Region), std::memory_order_relaxed);
     }
 
     // Every cube of a coarser level than the frame's holds the whole frame: it reads as the frame's own cube. Subsurface
@@ -402,10 +405,12 @@ private:
                 for (int a = 0; a < 3; ++a) made->at[a] = k[a] >> shift;
                 for (auto& grand : made->children) grand.store(nullptr, std::memory_order_relaxed);
                 Fill(*made);
+                // only the node published counts, so a node two threads made at once is not counted twice meanwhile
                 if (node->children[o].compare_exchange_strong(child, made.get(), std::memory_order_acq_rel, std::memory_order_acquire))
+                {
+                    bytes.fetch_add(NodeBytes(*made), std::memory_order_relaxed);
                     child = made.release();
-                else
-                    bytes.fetch_sub(sizeof(Node) + made->regions.size() * sizeof(Region), std::memory_order_relaxed);
+                }
             }
             node = child;
         }
@@ -728,15 +733,19 @@ private:
         return identity;
     }
     // The longest a unit length becomes under M: the root of the largest eigenvalue of M Mᵀ, in closed form (the cubic's
-    // largest root, free of cancellation); when the largest element off its diagonal is within rounding of it, its diagonal,
-    // whose least element's root is then the shortest.
+    // largest root, free of cancellation); when M's rows are square to each other to within rounding (each element off
+    // the diagonal within rounding of the root of the two diagonal elements it couples), its diagonal, whose least
+    // element's root is then the shortest. (Testing only the largest element off the diagonal, against their sum, took a
+    // shear between two short axes beside a long third axis for rounding, and overstated the shortest.)
     static double Longest(const MATRIX m, double* shortest)
     {
         double g[3][3] = {};
         for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) for (int k = 0; k < 3; ++k) g[i][j] += m[i][k] * m[j][k];
-        int p = 0, q = 1;
-        for (int i = 0; i < 3; ++i) for (int j = i + 1; j < 3; ++j) if (std::fabs(g[i][j]) > std::fabs(g[p][q])) { p = i; q = j; }
-        if (std::fabs(g[p][q]) <= std::numeric_limits<double>::epsilon() * (std::fabs(g[p][p]) + std::fabs(g[q][q])))
+        bool diagonal = true;
+        for (int i = 0; i < 3; ++i)
+            for (int j = i + 1; j < 3; ++j)
+                diagonal = diagonal && (std::fabs(g[i][j]) <= (std::numeric_limits<double>::epsilon() * std::sqrt(std::fabs(g[i][i]))) * std::sqrt(std::fabs(g[j][j])));
+        if (diagonal)
         {
             if (shortest != nullptr) *shortest = std::sqrt(std::min({g[0][0], g[1][1], g[2][2]}));
             return std::sqrt(std::max({g[0][0], g[1][1], g[2][2]}));
