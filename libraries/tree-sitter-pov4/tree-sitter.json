@@ -8,7 +8,7 @@
   }],
   "metadata": {
     "version": "0.1.0",
-    "license": "AGPL-3.0-or-later",
+    "license": "MIT",
     "description": "POV-Ray scene language 4.0"
   }
 }

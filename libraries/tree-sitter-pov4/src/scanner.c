@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Peter Hurst
 // Classifies reserved words with one lookup instead of one lexer token per word.
 
 #include "tree_sitter/parser.h"

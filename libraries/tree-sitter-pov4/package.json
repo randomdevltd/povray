@@ -2,7 +2,7 @@
   "name": "tree-sitter-pov4",
   "version": "0.1.0",
   "description": "POV-Ray 4.0 scene language grammar",
-  "license": "AGPL-3.0-or-later",
+  "license": "MIT",
   "private": true,
   "engines": {
     "node": ">=24"
