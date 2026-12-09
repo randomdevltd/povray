@@ -62,3 +62,4 @@ builds compile the committed C sources directly.
 Everything in this directory is MIT-licensed, Copyright (c) 2026 Peter Hurst; see `LICENSE`.
 The rest of the repository keeps the licence at its root. `src/tree_sitter/` holds the
 tree-sitter runtime headers, which are MIT-licensed by the tree-sitter project.
+See `PROVENANCE.md` for where the code comes from and how earlier revisions were licensed.
