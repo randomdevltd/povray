@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Peter Hurst
 // Reserved-word classes of the 4.0 grammar; `node words.js` writes them to src/words.h for the scanner.
 
 const reserved = require('../../tools/language/keywords.json');

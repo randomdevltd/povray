@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Peter Hurst
 
 const PREC = {
   lambda: -1, colour: 1, conditional: 2, or: 3, and: 4, equality: 5, relational: 6,

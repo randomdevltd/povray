@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Peter Hurst
 const assert = require("node:assert");
 const { test } = require("node:test");
 

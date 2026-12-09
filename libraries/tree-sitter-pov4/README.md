@@ -56,3 +56,9 @@ scanner-based analysis without it.
 
 The runtime is pinned to the same release in `../tree-sitter`. Regular renderer
 builds compile the committed C sources directly.
+
+## Licence
+
+Everything in this directory is MIT-licensed, Copyright (c) 2026 Peter Hurst; see `LICENSE`.
+The rest of the repository keeps the licence at its root. `src/tree_sitter/` holds the
+tree-sitter runtime headers, which are MIT-licensed by the tree-sitter project.
