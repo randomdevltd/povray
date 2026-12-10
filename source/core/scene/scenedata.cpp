@@ -541,6 +541,12 @@ bool SceneData::RendererDeclare(const std::string& name)
     return names.count(name) != 0;
 }
 
+ScatteringFieldSettings::~ScatteringFieldSettings()
+{
+    if (domain != nullptr)
+        Destroy_Object(domain);
+}
+
 SceneData::~SceneData()
 {
     surfaceMaps.reset(); // its maps sit in the objects' slots, so it goes while they are here

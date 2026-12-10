@@ -137,7 +137,7 @@ const char* const kChildKeywords[] = {
 };
 const char* const kSceneKeywords[] = {
     "background", "camera", "default", "fog", "global_settings", "media", "photons", "radiosity", "rainbow",
-    "sky_sphere",
+    "scattering_field", "sky_sphere",
 };
 const char* const kWrapKeywords[] = {
     "camera", "color_map", "density", "density_map", "finish", "fog", "interior", "material", "media", "normal",
@@ -146,6 +146,7 @@ const char* const kWrapKeywords[] = {
 };
 const char* const kUndeclarable[] = {
     "background", "default", "global_settings", "interior_texture", "photons", "radiosity", "refraction",
+    "scattering_field",
 };
 
 bool InList(const char* const* list, size_t n, const std::string& word)
@@ -3555,6 +3556,15 @@ void Pov4Evaluator::EmitItem(const Node* n, Output& out)
                 static_cast<TextOutput&>(out).lastKeyword == "refraction")
             {
                 out.Put(Item(Item::Keyword, "off", "off", n), false);
+                return;
+            }
+            // bridge_gaps on bridges to the diffusion length: the word, not the 1 it would evaluate to, a 1 mm width
+            if (out.IsBlock() && ((n->op == B_on) || (n->op == B_off)) &&
+                static_cast<TextOutput&>(out).context == "subsurface" &&
+                static_cast<TextOutput&>(out).lastKeyword == "bridge_gaps")
+            {
+                const char *word = (n->op == B_on) ? "on" : "off";
+                out.Put(Item(Item::Keyword, word, word, n), false);
                 return;
             }
             if (out.IsBlock() && (n->op >= B_abs))

@@ -93,6 +93,14 @@ their own `default { refraction { detail D domain_cells N } }`. For cells about 
 wide, write the product over the axes of `ceil(extent / w)` of the container's box.
 `domain_cells` is contextual.
 
+## Subsurface bodies
+
+An object's `subsurface { domain_cells N bridge_gaps D }` sets its method 2 point budget and the
+widest air gap, in millimetres, its light crosses as material. `bridge_gaps on` bridges to the
+body's longest diffusion length: in both syntaxes `on` and `off` after `bridge_gaps` are the
+words, not the numbers 1 and 0 they evaluate to elsewhere, so `bridge_gaps 1` is 1 mm. Both
+words of the block are contextual.
+
 ## Lights inside subsurface materials
 
 A volume `light` whose container overlaps a closed subsurface method 2 solid lights it
@@ -116,6 +124,14 @@ shaded as plain diffuse and gets no internal glow; a negative or non-finite chan
 error.
 Method 2 also averages entry illumination over texture normals across each estimate's
 area; exits and internal paths keep the surface normal.
+
+## Scattering fields
+
+`scattering_field { "pile" domain { box { <-10, 0, -10>, <10, 20, 10> } } members tagged { "brick" } model diffusion }`
+declares a group of small translucent members to be lit as one body; `scattering_field { member off }` in an
+object keeps it out. `domain` is a contextual block name (a block only when `{` follows), so it stays free as a
+name, as do the field's other words. The block is parsed and checked; light transport through it lands in later
+stages, and until then the parse warns.
 
 ## Surface light blocks
 

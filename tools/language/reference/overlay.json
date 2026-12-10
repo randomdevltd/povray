@@ -1,6 +1,6 @@
 {
  "format": "pov4-reference-overlay/1",
- "comment": "Hand-written one-liners: one per block in grammar/blocks.json, plus words the tables miss \u2014 4.0 statements and literals, colour built-ins, top-level scene blocks and the render options that pair with scene features \u2014 and items whose mined sentence is missing or wrong. Everything else is mined into descriptions.json by tools/language/reference.mjs --generate. This file is the curated part; it may be edited.",
+ "comment": "Hand-written one-liners: one per block in grammar/blocks.json, plus words the tables miss — 4.0 statements and literals, colour built-ins, top-level scene blocks and the render options that pair with scene features — and items whose mined sentence is missing or wrong. Everything else is mined into descriptions.json by tools/language/reference.mjs --generate. This file is the curated part; it may be edited.",
  "blocks": {
   "bicubic_patch": "Bezier patch surface from a 4x4 control-point grid.",
   "box": "Box from two opposite corner vectors.",
@@ -53,6 +53,7 @@
   "camera": "The eye: location, direction, projection type, lens effects; an output item renders the camera as its own view, one image per such camera from a single parse.",
   "output": "Camera item that renders this camera as its own view: the scene parses once, each camera with one renders its own image in order, cameras without one are not rendered. Bare output keeps the command line's size, window and file; the block's parts are optional, and a later output replaces an earlier one. Refused with animation, STDOUT output or photon save_file/load_file.",
   "global_settings": "Renderer-wide scene options: radiosity, photons, gamma, tracing depth.",
+  "scattering_field": "Scene item: one body of light through a group of small translucent members (a brick pile, a leaf canopy, grass). Inside its domain object, light that enters the members is carried as one averaged medium and lit back onto their faces; model diffusion for solids, ordinates for thin sheets. As an object item, scattering_field { member off } keeps that object out of every field. Its items domain, members, model, resolution, reach_scale, orders, directions and member are matched by text.",
   "object": "Copies or wraps an already-declared object with new modifiers.",
   "light_source": "A light: position, colour, area, shadowing and photon options.",
   "light": "A light on its object's surface, or its interior's volume: pigment or own-emission input, brightness in nits or lumens, bounce passes, sampling.",

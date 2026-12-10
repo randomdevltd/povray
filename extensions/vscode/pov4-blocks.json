@@ -32,6 +32,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -57,6 +58,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -89,6 +91,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -110,6 +113,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -143,6 +147,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -164,6 +169,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -196,6 +202,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -217,6 +224,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -250,6 +258,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -271,6 +280,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -303,6 +313,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -324,6 +335,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -372,6 +384,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "smooth",
         "split_union",
         "str",
@@ -403,6 +416,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -446,6 +460,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -468,6 +483,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -501,6 +517,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -522,6 +539,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -555,6 +573,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "smooth_triangle",
         "split_union",
         "sturm",
@@ -578,6 +597,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -613,6 +633,7 @@
         "radius",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -634,6 +655,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -670,6 +692,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -694,6 +717,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -726,6 +750,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -747,6 +772,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -779,6 +805,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -800,6 +827,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -832,6 +860,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -853,6 +882,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -885,6 +915,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -906,6 +937,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -945,6 +977,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -966,6 +999,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -998,6 +1032,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1019,6 +1054,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1051,6 +1087,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1072,6 +1109,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1104,6 +1142,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1126,6 +1165,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1159,6 +1199,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1180,6 +1221,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1212,6 +1254,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1233,6 +1276,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1265,6 +1309,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1286,6 +1331,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1321,6 +1367,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1343,6 +1390,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1375,6 +1423,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1396,6 +1445,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1428,6 +1478,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -1449,6 +1500,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1512,6 +1564,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "skein",
         "skein_mesh",
         "smooth_triangle",
@@ -1545,6 +1598,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1608,6 +1662,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "skein",
         "skein_mesh",
         "smooth_triangle",
@@ -1641,6 +1696,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1704,6 +1760,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "skein",
         "skein_mesh",
         "smooth_triangle",
@@ -1737,6 +1794,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1800,6 +1858,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "skein",
         "skein_mesh",
         "smooth_triangle",
@@ -1833,6 +1892,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1896,6 +1956,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "skein",
         "skein_mesh",
         "smooth_triangle",
@@ -1929,6 +1990,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -1992,6 +2054,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "skein",
         "skein_mesh",
         "smooth_triangle",
@@ -2025,6 +2088,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2060,6 +2124,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -2082,6 +2147,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2118,6 +2184,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -2139,6 +2206,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2173,6 +2241,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "sphere",
         "split_union",
         "strength",
@@ -2197,6 +2266,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2234,6 +2304,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -2259,6 +2330,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2308,6 +2380,7 @@
         "reciprocal",
         "rotate",
         "scale",
+        "scattering_field",
         "sin",
         "sinh",
         "slice",
@@ -2335,6 +2408,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2378,6 +2452,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -2400,6 +2475,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -2444,6 +2520,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "split_union",
         "sturm",
         "subsurface",
@@ -2466,6 +2543,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -3253,6 +3331,33 @@
         ]
       }
     },
+    "scattering_field": {
+      "items": [
+        "auto",
+        "cells",
+        "chr",
+        "concat",
+        "datetime",
+        "diffusion",
+        "directions",
+        "domain",
+        "member",
+        "members",
+        "model",
+        "orders",
+        "ordinates",
+        "reach_scale",
+        "resolution",
+        "samples",
+        "str",
+        "strlwr",
+        "strupr",
+        "substr",
+        "tags",
+        "vstr"
+      ],
+      "nested": {}
+    },
     "object": {
       "items": [
         "bicubic_patch",
@@ -3312,6 +3417,7 @@
         "radiosity",
         "rotate",
         "scale",
+        "scattering_field",
         "skein",
         "skein_mesh",
         "smooth_triangle",
@@ -3345,6 +3451,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }
@@ -3396,6 +3503,7 @@
         "radius",
         "rotate",
         "scale",
+        "scattering_field",
         "shadowless",
         "split_union",
         "spotlight",
@@ -3419,6 +3527,7 @@
           "importance"
         ],
         "subsurface": [
+          "bridge_gaps",
           "domain_cells"
         ]
       }

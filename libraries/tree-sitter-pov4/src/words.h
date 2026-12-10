@@ -323,6 +323,7 @@ static const char *const KEYWORDS[] = {
   "scale",
   "scallop_wave",
   "scattering",
+  "scattering_field",
   "screen",
   "sgreen",
   "shadowless",

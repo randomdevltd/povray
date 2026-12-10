@@ -245,6 +245,12 @@ void Scene::StartParser(POVMS_Object& parseOptions)
         }
     }
 
+    // a directory each scattering field writes its grid to, for tools/scattering-field; the environment variable is the older form
+    if (parseOptions.Exist(kPOVAttrib_ScatteringFieldDump))
+        sceneData->scatteringFieldDump = UCS2toSysString(parseOptions.GetUCS2String(kPOVAttrib_ScatteringFieldDump));
+    else if (const char* dump = std::getenv("POV_SCATTERING_FIELD_DUMP"))
+        sceneData->scatteringFieldDump = dump;
+
     // Save_Caches, or a Cache_Path, saves prepared caches and loads those a render of the same inputs saved before
     if (parseOptions.TryGetBool(kPOVAttrib_SaveCaches, parseOptions.Exist(kPOVAttrib_CachePath)) && parseOptions.Exist(kPOVAttrib_CachePath))
     {
