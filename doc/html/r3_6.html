@@ -1442,6 +1442,21 @@ SUBSURFACE_ITEMS:
     <li>For each part that needs a different <code>ior</code> (e.g. eyelashes or teeth) add an individual interior statement.</li>
   </ul>
 </ol>
+<a name="r3_6_1_3_3_4_scattering_field"></a>
+<p><strong>Scattering fields.</strong> A pile of small translucent pieces (bricks, a leaf canopy, grass) passes light from piece to piece through the air between them, which subsurface light transport, working inside one body at a time, does not carry. A <code>scattering_field</code> block at scene level declares such a group:</p>
+<pre>
+  scattering_field {
+    ["NAME"]
+    domain { OBJECT }
+    [members tagged { TAG_EXPRESSION }]
+    [model diffusion | ordinates | auto]
+    [resolution FLOAT | cells INT]
+    [samples INT] [reach_scale FLOAT]
+    [orders INT] [directions 26]
+    [tags { ... }]
+    }
+</pre>
+<p><code>domain</code> is a finite solid; the members inside it are carried as one body. <code>members</code> narrows them to the objects a tag expression selects, all subsurface objects in the domain otherwise. <code>model diffusion</code> suits solid pieces, <code>ordinates</code> thin sheets such as leaves, and <code>auto</code>, the default, chooses from the members. <code>resolution</code> is the edge of the field's voxels in millimetres (with <code>mm_per_unit</code>) and <code>cells</code> a voxel budget for the domain, 1000000 by default; a field takes one of the two. <code>samples</code> (16) sets the rays per voxel that measure the members, <code>reach_scale</code> (1) stretches how far light travels as an artistic lever, and <code>orders</code> (4, from 2 to 64) and <code>directions</code> (26) belong to <code>ordinates</code> only. Two domains may nest or stay apart, but not overlap in part. An object takes itself, and a CSG its members, out of every field with <code>scattering_field { member off }</code>. A field with <code>tags</code> is removed by <code>Filter_Tags</code> as other tagged items are. Before the render, a field takes as its source the light from the scene's lights that crosses a lit member and goes on across closed air to another face (a member's own subsurface light already shows all that enters it, through to its far side; light that leaves into open air is not carried), solves how it spreads, and each member then gives off what reaches its faces on top of its own subsurface light. Inside the domain, room that light cannot reach without crossing an occluder, such as the hollow of a closed opaque shell, is treated as solid occluder. Only <code>model diffusion</code> (solid pieces) carries light in this build; a field with <code>model ordinates</code> warns and gives off none. All its items except <code>samples</code>, <code>cells</code> and <code>tags</code> are matched by their text and stay free as identifiers. The render option <code>Scattering_Field_Dump=</code><em>directory</em> (command line or INI; the environment variable <code>POV_SCATTERING_FIELD_DUMP</code> when it is not given) makes each field write its voxel grid, sources, fluence and energy ledger there for the checks in <code>tools/scattering-field</code>; the image is the same unless those checks leave a file of given sources there.</p>
 
 </div>
 <a name="r3_6_1_3_4"></a>

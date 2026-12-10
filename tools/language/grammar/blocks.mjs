@@ -47,6 +47,7 @@ const CURATION = {
     output: ['Parse_Camera_Output'],
     tags: ['Parse_Tags'],
     global_settings: ['Parse_Global_Settings'],
+    scattering_field: ['Parse_Scattering_Field'],
     object: ['Parse_Object', 'Parse_Object_Mods'],
     light_source: ['Parse_Light_Source', 'Parse_Object_Mods'],
     height_field: ['Parse_HField', 'Parse_Image', 'Parse_Object_Mods'],

@@ -65,6 +65,7 @@
 #include "core/lighting/lightsource.h"
 #include "core/lighting/radiosity.h"
 #include "core/lighting/progressivephoton.h"
+#include "core/lighting/scatteringfield.h"
 #include "core/lighting/subsurface.h"
 #include "core/lighting/subsurfaceexit.h"
 #include "core/lighting/subsurfaceboundary.h"
@@ -6367,6 +6368,29 @@ MathColour Trace::BounceExport(const Intersection& hit, const Vector3d& normal, 
     return colour;
 }
 
+MathColour Trace::ScatteringFieldEntry(const Intersection& hit, const Vector3d& outward, ConstObjectPtr placed, const FINISH* finish,
+                                       PreparedSetId set, std::uint64_t key)
+{
+    // the lights the render's shading of this part selects, as it collects them
+    if ((fieldLightsPart != hit.Object) || (fieldLightsFinish != finish) || (fieldLightsSet != set))
+    {
+        CollectSubsurfaceLights(hit.Object, fieldLights, set, finish);
+        fieldLightsPart = hit.Object;
+        fieldLightsFinish = finish;
+        fieldLightsSet = set;
+    }
+    const std::vector<const LightSource*>& lights = fieldLights;
+    if (lights.empty())
+        return MathColour();
+    // a top-level object is its own placed object; finding it by search would walk every object before it
+    placedObjects.emplace(std::make_pair(placed, set), placed);
+    TraceTicket ticket(sceneData->parsedMaxTraceLevel, sceneData->parsedAdcBailout);
+    ticket.preparedSetId = set;
+    const Vector2d shift(Draw(key, kDrawSubsurface, 0), Draw(key, kDrawSubsurface, 1));
+    return ComputeSubsurfaceIrradiance(hit.IPoint, outward, lights, 1, &shift, nullptr, ticket, key, outward, hit.Object, placed,
+                                       hit.Object->SurfaceTolerance(), nullptr, nullptr, nullptr, 0, 1e-9);
+}
+
 // Whether two world boxes share a volume wider than float rounding.
 static bool BoxesShareVolume(const BoundingBox& a, const BoundingBox& b)
 {
@@ -12316,6 +12340,14 @@ void Trace::ComputeSubsurfaceScattering(const SubsurfaceLayers& layers, const In
                 // TODO - trace the ray into that object (if it is transparent)
             }
         }
+    }
+
+    // the light a scattering field carried to this member from the others, leaving as the diffusion does
+    if (!sceneData->scatteringFields.empty())
+    {
+        MathColour carried;
+        if (ScatteringFieldLight(*sceneData, out.Object, Eye.GetPreparedSetId(), out.IPoint, -inward, carried))
+            Total_Colour += carried * ftDiffuse;
     }
 
     if (Finish->SubsurfaceHasColour)

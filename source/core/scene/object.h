@@ -277,6 +277,8 @@ class ObjectBase
         int litByTags = -1;
         /// subsurface method 2's map points for this object as a whole (subsurface { domain_cells }); 0 takes its material's density over its area, at most kSubsurfacePointsPerMM2
         double subsurfaceDomainCells = 0.0;
+        /// false when `scattering_field { member off }` takes it (and, given on a CSG, its children) out of every field
+        bool scatteringFieldMember = true;
         /// the placed union of subsurface members this object is part of, which diffuses light as one body; set once the scene is complete
         ObjectBase *subsurfaceBody = nullptr;
         /// Shared by the members of a split union that was one photon target, so method 2 keeps them one target.
@@ -311,7 +313,7 @@ class ObjectBase
             Ph_Density(o.Ph_Density), RadiosityImportance(o.RadiosityImportance),
             RadiosityImportanceSet(o.RadiosityImportanceSet), Flags(o.Flags & ~FRAME_TARGET_FLAG),
             Bound(o.Bound), Clip(o.Clip), LLights(o.LLights), PhotonLights(o.PhotonLights), photonGroupEnabled(o.photonGroupEnabled),
-            BBox(o.BBox), tags(o.tags), inheritTags(o.inheritTags), litByTags(o.litByTags), subsurfaceDomainCells(o.subsurfaceDomainCells), photonTargetGroup(o.photonTargetGroup), source(o.source)
+            BBox(o.BBox), tags(o.tags), inheritTags(o.inheritTags), litByTags(o.litByTags), subsurfaceDomainCells(o.subsurfaceDomainCells), scatteringFieldMember(o.scatteringFieldMember), photonTargetGroup(o.photonTargetGroup), source(o.source)
         {
             if (transplant)
             {

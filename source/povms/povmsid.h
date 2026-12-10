@@ -382,6 +382,7 @@ enum
     kPOVAttrib_MaxCacheMemory        = 'CaMM',
     kPOVAttrib_RegionSchedule        = 'RgSc',
     kPOVAttrib_SpillPath             = 'CaSp',
+    kPOVAttrib_ScatteringFieldDump   = 'ScFD', ///< Scattering_Field_Dump: a directory for each scattering field's grid, for tools/scattering-field
     kPOVAttrib_Version               = 'Vers',
     kPOVAttrib_Pov4Version           = 'P4Ve',
     kPOVAttrib_Pov4LoweredFile       = 'P4Lo',

@@ -5989,10 +5989,6 @@
     "named": false
   },
   {
-    "type": "resolution",
-    "named": false
-  },
-  {
     "type": "rgb",
     "named": false
   },
@@ -6041,11 +6037,19 @@
     "named": false
   },
   {
+    "type": "scale_lumens",
+    "named": false
+  },
+  {
     "type": "scallop_wave",
     "named": false
   },
   {
     "type": "scattering",
+    "named": false
+  },
+  {
+    "type": "scattering_field",
     "named": false
   },
   {

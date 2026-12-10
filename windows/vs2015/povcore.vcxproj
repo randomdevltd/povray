@@ -409,6 +409,7 @@
     <ClCompile Include="..\..\source\core\lighting\lightsource.cpp" />
     <ClCompile Include="..\..\source\core\lighting\photons.cpp" />
     <ClCompile Include="..\..\source\core\lighting\radiosity.cpp" />
+    <ClCompile Include="..\..\source\core\lighting\scatteringfield.cpp" />
     <ClCompile Include="..\..\source\core\lighting\subsurface.cpp" />
     <ClCompile Include="..\..\source\core\material\blendmap.cpp" />
     <ClCompile Include="..\..\source\core\material\interior.cpp" />
@@ -528,6 +529,9 @@
     <ClInclude Include="..\..\source\core\lighting\lightsource.h" />
     <ClInclude Include="..\..\source\core\lighting\photons.h" />
     <ClInclude Include="..\..\source\core\lighting\photons_fwd.h" />
+    <ClInclude Include="..\..\source\core\lighting\scatteringfield.h" />
+    <ClInclude Include="..\..\source\core\lighting\scatteringmedium.h" />
+    <ClInclude Include="..\..\source\core\lighting\scatteringsolve.h" />
     <ClInclude Include="..\..\source\core\lighting\radiosity.h" />
     <ClInclude Include="..\..\source\core\lighting\subsurface.h" />
     <ClInclude Include="..\..\source\core\material\blendmap.h" />

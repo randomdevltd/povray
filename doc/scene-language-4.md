@@ -117,6 +117,14 @@ error.
 Method 2 also averages entry illumination over texture normals across each estimate's
 area; exits and internal paths keep the surface normal.
 
+## Scattering fields
+
+`scattering_field { "pile" domain { box { <-10, 0, -10>, <10, 20, 10> } } members tagged { "brick" } model diffusion }`
+declares a group of small translucent members to be lit as one body; `scattering_field { member off }` in an
+object keeps it out. `domain` is a contextual block name (a block only when `{` follows), so it stays free as a
+name, as do the field's other words. The block is parsed and checked; light transport through it lands in later
+stages, and until then the parse warns.
+
 ## Surface light blocks
 
 Both syntaxes accept `light { ... }` directly on an object. This selects its

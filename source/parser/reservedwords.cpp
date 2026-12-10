@@ -499,6 +499,7 @@ const RESERVED_WORD Reserved_Words[] = {
     { SCALE_TOKEN,                  "scale" },
     { SCALLOP_WAVE_TOKEN,           "scallop_wave" },
     { SCATTERING_TOKEN,             "scattering" },
+    { SCATTERING_FIELD_TOKEN,       "scattering_field" },
     { SCREEN_TOKEN,                 "screen" },
     { SEED_TOKEN,                   "seed" },
     { SCALE_LUMENS_TOKEN,           "scale_lumens" },

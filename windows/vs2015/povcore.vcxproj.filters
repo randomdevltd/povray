@@ -224,6 +224,9 @@
     <ClCompile Include="..\..\source\core\lighting\radiosity.cpp">
       <Filter>Core Source\Lighting</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\source\core\lighting\scatteringfield.cpp">
+      <Filter>Core Source\Lighting</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\source\core\lighting\subsurface.cpp">
       <Filter>Core Source\Lighting</Filter>
     </ClCompile>
@@ -414,6 +417,15 @@
       <Filter>Core Headers\Render</Filter>
     </ClInclude>
     <ClInclude Include="..\..\source\core\lighting\lightgroup.h">
+      <Filter>Core Headers\Lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\source\core\lighting\scatteringfield.h">
+      <Filter>Core Headers\Lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\source\core\lighting\scatteringmedium.h">
+      <Filter>Core Headers\Lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\source\core\lighting\scatteringsolve.h">
       <Filter>Core Headers\Lighting</Filter>
     </ClInclude>
     <ClInclude Include="..\..\source\core\scene\object.h">
